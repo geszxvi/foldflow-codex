@@ -1,0 +1,55 @@
+name: Exercise the published updater on Android 15
+on: push
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    if: github.ref == 'refs/heads/qa/update-12.8.4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          python -m pip install uiautomator2
+      - name: Fetch and verify upgrade samples
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for sha in 36014c257a9fb336e872b75ae4b9dd787263264a fc861012de063f993bcb0f6defe6888875d9904e e5e91876d1094c18dc44d11981063991a7181525 10adb1b5738dcd8e821e8a4de5c2ab063013791b 72472f2d78c9b9cf482a1886bb5ee6a23c43a926 b8c129ae3398b0858714a8ed60a53a62a0c7fdc5 ceb278d669bff7a64b64622661aa20ab453c58ba d9bfe542b94d5dd3287329198cf006490749aa5a 5814c3c1b84ad86437c33adb0a5d1686e2bedd56 6fce40fae84249caa56a94e56f91e4a31dd601ac c26bd1223d422255ce2271fc68242dc04614dff2 6f28e963e8e15119b7962d3f65faf48ee2a9b35b 8d030a12bdea3ae46c63d5d2c95f203246714126 d5dbfcdb2bc4797a13501277c7fc61411b3adbd0 89db8b0895d93422d3d543e8da3ef8dfa51e9517 8964ec301394fbf8943fa20a5741e4f2bce322ba 98ed742bd010f0b9dc2f43b0a36d091e66693241; do
+            gh api "repos/$GITHUB_REPOSITORY/git/blobs/$sha" --jq .content | base64 -d >> beta3.apk
+          done
+          echo "0d117495809564c0967956d56c09bf4ad306a4be33dfa373779762fca5ab62ef  beta3.apk" | sha256sum -c
+          curl -fsSL --retry 4 https://raw.githubusercontent.com/geszxvi/foldflow-updates/818d511c5e70da0ae07528cccb2312cd7beaaef4/FoldFlow-12.8.apk -o original.apk
+          test "$(git hash-object original.apk)" = "afd3c99e82ec43a507cdc132e3f10c39fd835638"
+          curl -fsSL --retry 4 https://raw.githubusercontent.com/geszxvi/foldflow-codex-updates/main/FoldFlow-2-12.8.4.apk -o current.apk
+          echo "4f96a4d244c0bdfb97cbc4998c6e5d865b1c25c16c32d70d93f086b2f2b675bf  current.apk" | sha256sum -c
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            adb shell wm size 720x1600
+            adb shell wm density 280
+            adb install original.apk
+            adb install beta3.apk
+            adb install -r current.apk
+            adb shell pm path com.foldflow.app
+            adb shell dumpsys package com.foldflow.app.beta | grep 'versionCode=154'
+            adb uninstall com.foldflow.app.beta
+            adb install qa/upgrade-fixture.apk
+            adb shell appops set com.foldflow.app.beta REQUEST_INSTALL_PACKAGES allow
+            python qa/update_ui.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: updater-screen
+          path: |
+            screen.xml
+            screen.png
