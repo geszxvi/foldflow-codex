@@ -52,6 +52,8 @@ p = Path(".github/workflows/build.yml")
 s = p.read_text()
 assert "codex/abstract-trio-beta" in s
 s = s.replace("codex/abstract-trio-beta", "main").replace("Fold Flow Beta - procedural trio", "Fold Flow 2").replace("FoldFlow-Beta", "FoldFlow-2").replace("foldflow-beta-", "foldflow-2-").replace("Fold Flow Beta $version", "Fold Flow 2 $version")
+s = s.replace('          "$AAPT" dump badging beta-output/FoldFlow-2.apk | head -n 1 | tee beta-output/package.txt', '          "$AAPT" dump badging beta-output/FoldFlow-2.apk > beta-output/badging.txt\n          head -n 1 beta-output/badging.txt > beta-output/package.txt\n          grep -q "application-label:\x27Fold Flow 2\x27" beta-output/badging.txt\n          "$(dirname "$AAPT")/apksigner" verify beta-output/FoldFlow-2.apk')
+assert "apksigner" in s and "application-label:" in s
 p.write_text(s)
 Path("README.md").write_text("# Fold Flow 2\n\nIndependent private Android project. Package: com.foldflow.app.beta. Updates and collection: geszxvi/foldflow-codex-updates.\n")
 PY
@@ -99,7 +101,7 @@ done
 echo "Waiting for the Fold Flow 2 build"
 run=""
 for attempt in $(seq 1 60); do
-  run=$(gh run list --repo "$dst" --workflow build.yml --commit "$commit" --json databaseId --jq '.[0].databaseId // empty')
+  run=$(gh run list --repo "$dst" --workflow build.yml --commit "$commit" --json databaseId --jq '.[0].databaseId // empty' 2>/dev/null || true)
   test -z "$run" || break
   sleep 5
 done
