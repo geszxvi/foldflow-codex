@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M4.5,3.2h1.8a1.3,1.3 0,0 1,1.3,1.3v1.8a1.3,1.3 0,0 1,-1.3,1.3h-1.8a1.3,1.3 0,0 1,-1.3,-1.3v-1.8a1.3,1.3 0,0 1,1.3,-1.3zM11.100000000000001,3.2h1.8a1.3,1.3 0,0 1,1.3,1.3v1.8a1.3,1.3 0,0 1,-1.3,1.3h-1.8a1.3,1.3 0,0 1,-1.3,-1.3v-1.8a1.3,1.3 0,0 1,1.3,-1.3zM17.7,3.2h1.8a1.3,1.3 0,0 1,1.3,1.3v1.8a1.3,1.3 0,0 1,-1.3,1.3h-1.8a1.3,1.3 0,0 1,-1.3,-1.3v-1.8a1.3,1.3 0,0 1,1.3,-1.3zM4.5,9.8h1.8a1.3,1.3 0,0 1,1.3,1.3v1.8a1.3,1.3 0,0 1,-1.3,1.3h-1.8a1.3,1.3 0,0 1,-1.3,-1.3v-1.8a1.3,1.3 0,0 1,1.3,-1.3zM11.100000000000001,9.8h1.8a1.3,1.3 0,0 1,1.3,1.3v1.8a1.3,1.3 0,0 1,-1.3,1.3h-1.8a1.3,1.3 0,0 1,-1.3,-1.3v-1.8a1.3,1.3 0,0 1,1.3,-1.3zM17.7,9.8h1.8a1.3,1.3 0,0 1,1.3,1.3v1.8a1.3,1.3 0,0 1,-1.3,1.3h-1.8a1.3,1.3 0,0 1,-1.3,-1.3v-1.8a1.3,1.3 0,0 1,1.3,-1.3zM4.5,16.4h1.8a1.3,1.3 0,0 1,1.3,1.3v1.8a1.3,1.3 0,0 1,-1.3,1.3h-1.8a1.3,1.3 0,0 1,-1.3,-1.3v-1.8a1.3,1.3 0,0 1,1.3,-1.3zM11.100000000000001,16.4h1.8a1.3,1.3 0,0 1,1.3,1.3v1.8a1.3,1.3 0,0 1,-1.3,1.3h-1.8a1.3,1.3 0,0 1,-1.3,-1.3v-1.8a1.3,1.3 0,0 1,1.3,-1.3zM17.7,16.4h1.8a1.3,1.3 0,0 1,1.3,1.3v1.8a1.3,1.3 0,0 1,-1.3,1.3h-1.8a1.3,1.3 0,0 1,-1.3,-1.3v-1.8a1.3,1.3 0,0 1,1.3,-1.3z" android:strokeWidth="1.4" android:strokeLineCap="round" android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="12" android:startY="3" android:endX="12" android:endY="21">
+                <item android:offset="0" android:color="#FFFFFFFF"/>
+                <item android:offset="0.55" android:color="#FFC7C7CC"/>
+                <item android:offset="1" android:color="#FF8E8E93"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

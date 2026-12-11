@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Fold Flow 2</string>
+    <string name="wallpaper_name">Fold Flow 2</string>
+    <string name="wallpaper_name_light">Fold Flow 2 · light wallpapers</string>
+    <string name="wallpaper_description">Live wallpaper that comes alive when you unfold your phone</string>
+</resources>

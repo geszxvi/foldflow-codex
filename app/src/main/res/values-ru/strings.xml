@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Fold Flow 2</string>
+    <string name="wallpaper_name">Fold Flow 2</string>
+    <string name="wallpaper_name_light">Fold Flow 2 · светлые обои</string>
+    <string name="wallpaper_description">Живые обои: анимация запускается при раскрытии телефона</string>
+</resources>
