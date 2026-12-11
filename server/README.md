@@ -1,4 +1,6 @@
-# Fold Flow — сервер ИИ
+# Fold Flow 2 — сервер ИИ
+
+Скрипты используют отдельный проект Google Cloud из переменной `FOLDFLOW2_PROJECT` и сервис Cloud Run `foldflow2`. Для перехода на собственный сервер потребуется развернуть его в этом проекте и указать его URL в конфигурации приложения.
 
 Cloud Run (Node 20+), Firestore. Ключей в коде нет — только переменные окружения.
 
@@ -14,4 +16,4 @@ Cloud Run (Node 20+), Firestore. Ключей в коде нет — тольк�
 
 Проверка без Google: `npm install && npm test`.
 
-Деплой: `gcloud run deploy foldflow --source . --region europe-west1 --allow-unauthenticated`
+Деплой: `gcloud run deploy foldflow2 --source . --region europe-west1 --allow-unauthenticated`

@@ -2,7 +2,8 @@
 # Начислить генерации устройству. Номер — в приложении: Настройки → долгое нажатие на версию → «Диагностика».
 # Можно сразу в команде:  bash server/grant.sh НОМЕР [СКОЛЬКО]
 set -uo pipefail
-U=$(gcloud run services describe foldflow --region europe-west1 --format='value(status.url)')
+export CLOUDSDK_CORE_PROJECT="${FOLDFLOW2_PROJECT:?Укажите отдельный проект Google Cloud для Fold Flow 2}"
+U=$(gcloud run services describe foldflow2 --region europe-west1 --format='value(status.url)')
 A=$(gcloud secrets versions access latest --secret=admin-key)
 ID=${1:-}
 N=${2:-}

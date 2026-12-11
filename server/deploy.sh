@@ -2,6 +2,7 @@
 # Fold Flow — запуск сервера в Google Cloud одной командой (из Cloud Shell).
 # Ключ Gemini спрашивается при запуске и хранится в Secret Manager, в коде его нет.
 set -euo pipefail
+export CLOUDSDK_CORE_PROJECT="${FOLDFLOW2_PROJECT:?Укажите отдельный проект Google Cloud для Fold Flow 2}"
 cd "$(dirname "$0")"
 
 PROJECT=$(gcloud config get-value project 2>/dev/null)
@@ -47,11 +48,11 @@ fi
 sleep 20   # права в Google применяются не мгновенно
 
 echo "== 5/5 Собираю и запускаю сервер (3–5 минут)…"
-gcloud run deploy foldflow --source . --region "$REGION" --no-invoker-iam-check \
+gcloud run deploy foldflow2 --source . --region "$REGION" --no-invoker-iam-check \
   --set-secrets "GEMINI_API_KEY=gemini-key:latest,ADMIN_KEY=admin-key:latest" \
   --memory 512Mi --max-instances 3 --timeout 180 --quiet
 
-URL=$(gcloud run services describe foldflow --region "$REGION" --format='value(status.url)')
+URL=$(gcloud run services describe foldflow2 --region "$REGION" --format='value(status.url)')
 echo
 echo "================ ГОТОВО ================"
 echo "Адрес сервера: $URL"

@@ -2,9 +2,10 @@
 # Fold Flow — сделать примеры для блока «Идеи» через наш сервер (Nano Banana) и отправить их в репозиторий.
 # Запуск из Cloud Shell:  bash ~/w27/server/samples.sh
 set -uo pipefail
+export CLOUDSDK_CORE_PROJECT="${FOLDFLOW2_PROJECT:?Укажите отдельный проект Google Cloud для Fold Flow 2}"
 REGION=europe-west1
 UID_S=samples_device_00000001
-U=$(gcloud run services describe foldflow --region "$REGION" --format='value(status.url)')
+U=$(gcloud run services describe foldflow2 --region "$REGION" --format='value(status.url)')
 A=$(gcloud secrets versions access latest --secret=admin-key)
 OUT=~/ff-samples; mkdir -p "$OUT"; rm -f "$OUT"/*.part   # уже готовые картинки не переделываем
 
@@ -47,8 +48,8 @@ echo "== Получилось: $ok из $N"
 
 echo "== Отправляю картинки в репозиторий (ветка ai-samples)…"
 TMP=$(mktemp -d)
-git clone -q --depth 1 https://github.com/geszxvi/w27-unfold.git "$TMP/r" && cd "$TMP/r" || exit 1
+git clone -q --depth 1 https://github.com/geszxvi/foldflow-codex-updates.git "$TMP/r" && cd "$TMP/r" || exit 1
 git checkout -q --orphan ai-samples && git rm -rq . 2>/dev/null
 cp "$OUT"/*.jpg . && git add *.jpg
-git -c user.name="Fold Flow" -c user.email="foldflow@users.noreply.github.com" commit -qm "AI samples" \
+git -c user.name="Fold Flow 2" -c user.email="foldflow@users.noreply.github.com" commit -qm "AI samples" \
   && git push -qf origin ai-samples && echo "== ГОТОВО: картинки отправлены"
