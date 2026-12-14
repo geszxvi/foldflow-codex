@@ -23,16 +23,23 @@ time.sleep(3)
 w,h=d.window_size()
 header='(?i)(Коллекция Fold Flow 2|Fold Flow 2 collection)'
 try:
-    print('Startup',texts_short:= [t[:75] for t in titles()][:14],flush=True)
+    print('Startup',texts_short:= [t[:75] for t in titles()][:40],flush=True)
     if has('(?i)(Close|Закрыть)').exists: has('(?i)(Close|Закрыть)').click()
     time.sleep(1)
+    if any("report" in x.lower() for x in titles()):
+        d.press("back")
+        time.sleep(2)
     for dx,y in [(-51,114),(-51,94),(-51,138),(-51,74),(-15,114)]:
         if has(header).exists: break
         if has('(?i)(Close|Закрыть)').exists: has('(?i)(Close|Закрыть)').click()
+        if d.app_current()['package']!=pkg:
+            print("Dismissing system overlay",d.app_current(),flush=True)
+            d.press('back')
+            time.sleep(2)
         assert d.app_current()['package']==pkg
         d.click(w//2+dx,h-y)
         time.sleep(3.2)
-        print('Tab',dx,y,[t[:60] for t in titles()][:10],flush=True)
+        print('Tab',dx,y,[t[:60] for t in titles()][:30],flush=True)
         if has('Wait|Подождать').exists: has('Wait|Подождать').click()
         if has(header).exists: break
         if has('(?i)(My wallpapers|Мои обои)').exists:
