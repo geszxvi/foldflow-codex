@@ -12,8 +12,7 @@ def capture():
     pathlib.Path("screen.xml").write_text(d.dump_hierarchy(),encoding='utf-8')
     d.screenshot("screen.png")
     print([t[:75] for t in titles()],flush=True)
-d.app_start(pkg,activity="com.george.w27wall.SettingsActivity",stop=True)
-for i in range(24):
+for i in range(9):
     time.sleep(2)
     if has('Wait|Подождать').exists:
         print('ANR prompt, waiting for first draw',flush=True)

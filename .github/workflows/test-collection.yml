@@ -5,7 +5,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,9 +23,9 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           cores: 2
-          api-level: 35
+          api-level: 34
           arch: x86_64
-          target: default
+          target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot -no-boot-anim -camera-back none
           script: |
@@ -36,8 +36,16 @@ jobs:
             adb install old.apk
             adb shell dumpsys package com.foldflow.app.beta | grep 'versionCode=154'
             adb shell am start -n com.foldflow.app.beta/com.george.w27wall.SettingsActivity
-            sleep 18
+            sleep 25
+            adb logcat -d -v brief | grep -Ei 'Displayed com.foldflow|ANR in com.foldflow|FATAL EXCEPTION' || true
+            adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
+            adb shell dumpsys gfxinfo com.foldflow.app.beta | grep -E 'Total frames|Janky frames' || true
             adb shell am force-stop com.foldflow.app.beta
             adb install -r current.apk
             adb shell dumpsys package com.foldflow.app.beta | grep 'versionCode=155'
-            python qa/collection125.py || (adb logcat -t 2000 -v brief | grep -Ei 'ANR in com.foldflow|Input dispatching|Displayed com.foldflow|AndroidRuntime|HardwareRenderer|frozen|Skipped [0-9]+ frames|Force finishing|eglMakeCurrent' | tail -60; exit 1)
+            adb shell am start -n com.foldflow.app.beta/com.george.w27wall.SettingsActivity
+            sleep 25
+            adb logcat -d -v brief | grep -Ei 'Displayed com.foldflow|ANR in com.foldflow|FATAL EXCEPTION' || true
+            adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
+            adb shell dumpsys gfxinfo com.foldflow.app.beta | grep -E 'Total frames|Janky frames' || true
+            timeout 165 python -u qa/collection125.py || (adb logcat -d -v brief | grep -Ei 'ANR in com.foldflow|Input dispatching|Displayed com.foldflow|AndroidRuntime|HardwareRenderer|frozen|Skipped [0-9]+ frames|Force finishing|eglMakeCurrent' | tail -60; exit 1)
