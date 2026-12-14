@@ -1,5 +1,5 @@
-"""Create screen crops and an illustrative unfolding preview from Mercury PNGs.
-Usage: python review.py <gate-directory> <review-directory> [ffmpeg executable]
+"""Create screen crops and an illustrative unfolding preview from 564 x 630 PNGs.
+Usage: python review.py <gate-directory> <review-directory> [ffmpeg executable] [design]
 """
 from pathlib import Path
 import subprocess
@@ -8,6 +8,9 @@ import sys
 gates = Path(sys.argv[1])
 dest = Path(sys.argv[2])
 ffmpeg = sys.argv[3] if len(sys.argv)>3 else 'ffmpeg'
+design = sys.argv[4] if len(sys.argv)>4 else 'Mercury'
+if design not in ('Mercury','Silk','Ribbons'):
+    raise ValueError(design)
 dest.mkdir(exist_ok=True,parents=True)
 stills = dest / 'Frames'
 stills.mkdir(exist_ok=True)
@@ -46,4 +49,4 @@ dy=f'max(0,abs(Y-332.5)-295+2*{ease})'
 a=f'clip(20.5-hypot({dx},{dy}),0,1)'
 filters=['format=gbrp','pad=600:666:18:18:black']
 expr=':'.join(f"{ch}='lerp({bg},{ch}(X,Y),{a})'" for ch,bg in zip('rgb',[33,35,41]))
-video('Mercury',1,163,','.join(filters)+',geq='+expr)
+video(design,1,163,','.join(filters)+',geq='+expr)
