@@ -11,19 +11,26 @@ def has(pattern):
 def capture():
     pathlib.Path("screen.xml").write_text(d.dump_hierarchy(),encoding='utf-8')
     d.screenshot("screen.png")
-    print(titles(),flush=True)
+    print([t[:75] for t in titles()],flush=True)
 d.app_start(pkg,activity="com.george.w27wall.SettingsActivity",stop=True)
-time.sleep(4)
+time.sleep(7)
 w,h=d.window_size()
 header='(?i)(Коллекция Fold Flow 2|Fold Flow 2 collection)'
 try:
-    for y in [114,94,135,74]:
-        d.click(w//2-51,h-y)
-        time.sleep(1.1)
+    print('Startup',texts_short:= [t[:75] for t in titles()][:14],flush=True)
+    if has('(?i)(Close|Закрыть)').exists: has('(?i)(Close|Закрыть)').click()
+    time.sleep(1)
+    for dx,y in [(15,114),(15,94),(10,138),(38,74),(38,110),(-15,114)]:
         if has(header).exists: break
-    if not has(header).exists:
-        d.swipe(360,1200,360,600,.28)
-        time.sleep(1)
+        if has('(?i)(Close|Закрыть)').exists: has('(?i)(Close|Закрыть)').click()
+        assert d.app_current()['package']==pkg
+        d.click(w//2+dx,h-y)
+        time.sleep(1.7)
+        print('Tab',dx,y,[t[:60] for t in titles()][:10],flush=True)
+        if has(header).exists: break
+        if has('(?i)(My wallpapers|Мои обои)').exists:
+            d.swipe(360,1200,360,600,.28)
+            time.sleep(1)
     has(header).click(timeout=5)
     time.sleep(3)
     print("Collection opened",titles(),flush=True)
