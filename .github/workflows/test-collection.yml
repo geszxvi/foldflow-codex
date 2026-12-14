@@ -29,15 +29,13 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot -no-boot-anim -camera-back none
           script: |
-            adb shell wm size 720x1600
-            adb shell wm density 280
+            adb shell wm size 540x1200
+            adb shell wm density 210
             adb shell setprop debug.hwui.renderer skiagl
-            sleep 15
+            sleep 25
+            adb shell input keyevent 82
             adb install old.apk
             adb shell dumpsys package com.foldflow.app.beta | grep 'versionCode=154'
-            adb shell am start -n com.foldflow.app.beta/com.george.w27wall.SettingsActivity
-            sleep 18
-            adb shell am force-stop com.foldflow.app.beta
             adb install -r current.apk
             adb shell dumpsys package com.foldflow.app.beta | grep 'versionCode=155'
             timeout 290 python -u qa/collection125.py || (adb logcat -d -v brief | grep -Ei 'ANR in com.foldflow|Displayed com.foldflow|FATAL EXCEPTION|Force finishing|ApplyActivity' | tail -25; exit 1)

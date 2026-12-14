@@ -19,7 +19,7 @@ for i in range(24):
         print('ANR prompt, waiting for first draw',flush=True)
         has('Wait|Подождать').click()
     if has('Close|Закрыть').exists: has('Close|Закрыть').click()
-    if len(titles())>=4 and not has('Close app').exists: break
+    if len(titles())>=4 and 'Screens' in titles(): break
 time.sleep(3)
 w,h=d.window_size()
 header='(?i)(Коллекция Fold Flow 2|Fold Flow 2 collection)'
@@ -31,13 +31,13 @@ try:
         if has(header).exists: break
         if has('(?i)(Close|Закрыть)').exists: has('(?i)(Close|Закрыть)').click()
         assert d.app_current()['package']==pkg
-        d.click(w//2+dx,h-y)
+        d.click(w//2+round(dx*.75),h-round(y*.75))
         time.sleep(3.2)
         print('Tab',dx,y,[t[:60] for t in titles()][:10],flush=True)
         if has('Wait|Подождать').exists: has('Wait|Подождать').click()
         if has(header).exists: break
         if has('(?i)(My wallpapers|Мои обои)').exists:
-            d.swipe(360,1200,360,600,.28)
+            d.swipe(270,900,270,450,.28)
             time.sleep(1)
     has(header).click(timeout=5)
     time.sleep(3)
@@ -51,7 +51,7 @@ try:
         for ru,en in expected:
             if ru in shown or en in shown: found.add(en)
         if len(found)==3: break
-        d.swipe(360,1210,360,586,.5)
+        d.swipe(270,908,270,440,.5)
         time.sleep(.65)
     print('Seen tiles',sorted(seen),flush=True)
     assert len(found)==3,found
@@ -60,11 +60,11 @@ try:
     for _ in range(3):
         if has('Origami|Оригами').exists:
             b=has('Origami|Оригами').info['bounds']
-            if 350<b['top']<1340: break
-        d.swipe(360,1100,360,740,.35)
+            if 210<b['top']<1060: break
+        d.swipe(270,825,270,555,.35)
         time.sleep(.75)
     b=has('Origami|Оригами').info['bounds']
-    d.click((b['left']+b['right'])//2,b['top']-150)
+    d.click((b['left']+b['right'])//2,b['top']-105)
     for _ in range(45):
         time.sleep(2)
         if 'ApplyActivity' in d.app_current()['activity']:
