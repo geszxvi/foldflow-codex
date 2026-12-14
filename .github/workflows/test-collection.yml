@@ -22,20 +22,22 @@ jobs:
           echo "c2909780738b52fc919e6425bb703de4c0d8a77baffca1789791c3e2e46494e8  current.apk" | sha256sum -c
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          cores: 4
+          cores: 2
           api-level: 35
           arch: x86_64
-          target: google_apis
+          target: default
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot -no-boot-anim -camera-back none
           script: |
             adb shell wm size 720x1600
             adb shell wm density 280
+            adb shell setprop debug.hwui.renderer skiagl
+            sleep 15
             adb install old.apk
             adb shell dumpsys package com.foldflow.app.beta | grep 'versionCode=154'
             adb shell am start -n com.foldflow.app.beta/com.george.w27wall.SettingsActivity
-            sleep 10
+            sleep 18
             adb shell am force-stop com.foldflow.app.beta
             adb install -r current.apk
             adb shell dumpsys package com.foldflow.app.beta | grep 'versionCode=155'
-            python qa/collection125.py
+            python qa/collection125.py || (adb logcat -t 2000 -v brief | grep -Ei 'ANR in com.foldflow|Input dispatching|Displayed com.foldflow|AndroidRuntime|HardwareRenderer|frozen|Skipped [0-9]+ frames|Force finishing|eglMakeCurrent' | tail -60; exit 1)

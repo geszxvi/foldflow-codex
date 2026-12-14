@@ -13,20 +13,28 @@ def capture():
     d.screenshot("screen.png")
     print([t[:75] for t in titles()],flush=True)
 d.app_start(pkg,activity="com.george.w27wall.SettingsActivity",stop=True)
-time.sleep(7)
+for i in range(24):
+    time.sleep(2)
+    if has('Wait|Подождать').exists:
+        print('ANR prompt, waiting for first draw',flush=True)
+        has('Wait|Подождать').click()
+    if has('Close|Закрыть').exists: has('Close|Закрыть').click()
+    if len(titles())>=4 and not has('Close app').exists: break
+time.sleep(3)
 w,h=d.window_size()
 header='(?i)(Коллекция Fold Flow 2|Fold Flow 2 collection)'
 try:
     print('Startup',texts_short:= [t[:75] for t in titles()][:14],flush=True)
     if has('(?i)(Close|Закрыть)').exists: has('(?i)(Close|Закрыть)').click()
     time.sleep(1)
-    for dx,y in [(15,114),(15,94),(10,138),(38,74),(38,110),(-15,114)]:
+    for dx,y in [(-51,114),(-51,94),(-51,138),(-51,74),(-15,114)]:
         if has(header).exists: break
         if has('(?i)(Close|Закрыть)').exists: has('(?i)(Close|Закрыть)').click()
         assert d.app_current()['package']==pkg
         d.click(w//2+dx,h-y)
-        time.sleep(1.7)
+        time.sleep(3.2)
         print('Tab',dx,y,[t[:60] for t in titles()][:10],flush=True)
+        if has('Wait|Подождать').exists: has('Wait|Подождать').click()
         if has(header).exists: break
         if has('(?i)(My wallpapers|Мои обои)').exists:
             d.swipe(360,1200,360,600,.28)
@@ -48,7 +56,7 @@ try:
     print('Seen tiles',sorted(seen),flush=True)
     assert len(found)==3,found
     assert not seen.intersection({'Жидкий иридиевый хром','Liquid Chrome Blobs','Хромовые ленты','Chrome Ribbon Bloom','Иридесцентный шёлк','Iridescent Silk Flow'})
-    capture()
+    print('All new names verified',flush=True)
     for _ in range(3):
         if has('Origami|Оригами').exists:
             b=has('Origami|Оригами').info['bounds']
@@ -57,7 +65,7 @@ try:
         time.sleep(.75)
     b=has('Origami|Оригами').info['bounds']
     d.click((b['left']+b['right'])//2,b['top']-150)
-    time.sleep(4)
+    time.sleep(5)
     print('Selected',d.app_current(),titles(),flush=True)
     assert 'ApplyActivity' in d.app_current()['activity']
     assert not any('Error' in t or 'Не удалось' in t for t in titles())
