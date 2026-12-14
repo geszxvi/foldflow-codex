@@ -107,9 +107,9 @@ final class Collection {
     // Only the beta package contains these generated videos. Production collection stays remote and unchanged.
     private static void addBetaPairs(List<Pair> out, boolean en) {
         String[][] defs = {
-            {"beta_liquid_chrome_2", "Жидкий иридиевый хром", "Liquid Chrome Blobs"},
-            {"beta_silk_flow_2", "Иридесцентный шёлк", "Iridescent Silk Flow"},
-            {"beta_ribbon_bloom_2", "Хромовые ленты", "Chrome Ribbon Bloom"}
+            {"alloy_2", "Сплав", "Alloy"},
+            {"aurora_2", "Аврора", "Aurora"},
+            {"origami_2", "Оригами", "Origami"}
         };
         for (String[] d : defs) {
             boolean exists = false;
