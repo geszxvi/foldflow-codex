@@ -7,6 +7,10 @@ permissions:
   contents: write
 jobs:
   build:
+    outputs:
+      parts: ${{ steps.transfer.outputs.parts }}
+      digest: ${{ steps.transfer.outputs.digest }}
+      publish: ${{ steps.plan.outputs.publish }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -29,8 +33,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.14.3
-      - name: Assemble release for offline signing
+      - name: Assemble release
         run: gradle :app:assembleRelease --no-daemon
+      - name: Check release intent on private main
+        id: plan
+        if: github.repository == 'geszxvi/foldflow-codex' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          code=$(jq -er .versionCode release.json)
+          live=$(curl -fsSL --retry 4 "https://raw.githubusercontent.com/geszxvi/foldflow-codex-updates/main/beta-app.json?run=$GITHUB_RUN_ID" | jq -er .versionCode)
+          if [[ $code =~ ^[0-9]+$ && $live =~ ^[0-9]+$ && $code -gt $live ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@v4
         id: artifact
         if: github.event_name == 'workflow_dispatch'
@@ -40,13 +54,15 @@ jobs:
           path: app/build/outputs/apk/release/*-unsigned.apk
           if-no-files-found: error
 
-      - name: Transfer verified APK for local signing through unreferenced private blobs
-        if: github.repository == 'geszxvi/foldflow-codex' && (github.event_name == 'push' || steps.artifact.outcome == 'failure')
+      - name: Transfer unsigned APK to isolated signing job through private blobs
+        id: transfer
+        if: github.repository == 'geszxvi/foldflow-codex' && (steps.plan.outputs.publish == 'true' || github.event_name == 'push' || steps.artifact.outcome == 'failure')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          parts=()
           echo "TRANSFER_SHA256 $(sha256sum "$apk" | cut -d' ' -f1)"
           split -b 3000000 -d "$apk" "$RUNNER_TEMP/unsigned.part."
           for part in "$RUNNER_TEMP"/unsigned.part.*; do
@@ -56,4 +72,73 @@ jobs:
                 gh api "repos/$GITHUB_REPOSITORY/git/blobs" --input - --jq .sha | grep -Fx "$sha"
             fi
             echo "TRANSFER_PART $sha"
+            parts+=("$sha")
           done
+          echo "parts=${parts[*]}" >> "$GITHUB_OUTPUT"
+          echo "digest=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: build
+    if: github.repository == 'geszxvi/foldflow-codex' && github.ref == 'refs/heads/main' && needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    concurrency:
+      group: fold-flow-2-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/release
+      - name: Verify the build in a fresh runner
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PARTS: ${{ needs.build.outputs.parts }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          test -n "$PARTS"
+          [[ "$DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          for part in $PARTS; do
+            [[ "$part" =~ ^[a-f0-9]{40}$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/git/blobs/$part" --jq .content | base64 -d >> "$RUNNER_TEMP/unsigned.apk"
+          done
+          echo "$DIGEST  $RUNNER_TEMP/unsigned.apk" | sha256sum -c
+          python3 tools/release/publish.py check
+      - name: Sign Fold Flow 2 with the existing beta identity
+        env:
+          P12: ${{ secrets.FF2_SIGNING_P12 }}
+          STORE_PASSWORD: ${{ secrets.FF2_SIGNING_PASSWORD }}
+          APK: ${{ steps.check.outputs.apk }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ks=$(mktemp "$RUNNER_TEMP/ff2.XXXXXXXX")
+          trap 'rm -f -- "$ks"' EXIT
+          test -n "$P12" && test -n "$STORE_PASSWORD" || exit 1
+          printf '%s' "$P12" | base64 -d > "$ks"
+          unset P12
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$ks" --ks-type PKCS12 \
+            --ks-key-alias foldflow2 --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD \
+            --out "$APK" "$RUNNER_TEMP/unsigned.apk"
+      - name: Verify the signer, publish immutable APK and update the feed
+        env:
+          UPDATES_KEY: ${{ secrets.FF2_UPDATES_SSH }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$UPDATES_KEY"
+          key=$(mktemp "$RUNNER_TEMP/deploy.XXXXXXXX")
+          trap 'rm -f -- "$key" "$key.hosts"' EXIT
+          printf '%s\n' "$UPDATES_KEY" > "$key"
+          unset UPDATES_KEY
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$key.hosts"
+          export GIT_SSH_COMMAND="ssh -F /dev/null -i $key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$key.hosts"
+          git clone --single-branch --branch main --depth 1 git@github.com:geszxvi/foldflow-codex-updates.git "$RUNNER_TEMP/updates"
+          python3 tools/release/publish.py publish
