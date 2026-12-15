@@ -182,6 +182,10 @@ final class GlScene {
 
     /** Создаёт контекст, шейдеры и текстуры. Возвращает Surface для MediaPlayer. */
     Surface init(SurfaceTexture.OnFrameAvailableListener onFrame, android.os.Handler glHandler) {
+        return init(onFrame, glHandler, 1, 1);
+    }
+
+    Surface init(SurfaceTexture.OnFrameAvailableListener onFrame, android.os.Handler glHandler, int w, int h) {
         dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
         int[] ver = new int[2];
         EGL14.eglInitialize(dpy, ver, 0, ver, 1);
@@ -197,8 +201,10 @@ final class GlScene {
         ctx = EGL14.eglCreateContext(dpy, cfg, EGL14.EGL_NO_CONTEXT,
                 new int[]{EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE}, 0);
         pbuffer = EGL14.eglCreatePbufferSurface(dpy, cfg,
-                new int[]{EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE}, 0);
-        EGL14.eglMakeCurrent(dpy, pbuffer, pbuffer, ctx);
+                new int[]{EGL14.EGL_WIDTH, w, EGL14.EGL_HEIGHT, h, EGL14.EGL_NONE}, 0);
+        boolean current = EGL14.eglMakeCurrent(dpy, pbuffer, pbuffer, ctx);
+        if (w > 1 && (!current || pbuffer == EGL14.EGL_NO_SURFACE))
+            throw new IllegalStateException("offscreen surface");
 
         prog2d = program(VS, FS_2D);
         progOes = program(VS, FS_OES);
@@ -279,6 +285,22 @@ final class GlScene {
             videoTexture.updateTexImage();
             videoTexture.getTransformMatrix(stMatrix);
         } catch (Throwable ignored) { }
+    }
+
+    // Dedicated off-screen context for the hinge cache. glReadPixels starts at
+    // the bottom row, so the usual display flip would invert the saved image.
+    void captureHinge(Bitmap target, ByteBuffer rgba) {
+        videoTexture.updateTexImage();
+        videoTexture.getTransformMatrix(stMatrix);
+        setSize(target.getWidth(), target.getHeight());
+        begin();
+        draw(progOes, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex, stMatrix,
+                new float[]{0f, 0f, 1f, 1f}, 1f, 1f);
+        rgba.clear();
+        GLES20.glReadPixels(0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, rgba);
+        if (GLES20.glGetError() != GLES20.GL_NO_ERROR) throw new IllegalStateException("hinge capture");
+        rgba.rewind();
+        target.copyPixelsFromBuffer(rgba);
     }
 
     void drawStill(float[] crop, float scale, float alpha) {

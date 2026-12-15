@@ -140,6 +140,145 @@ public class UnfoldWallpaperService extends WallpaperService {
         private android.hardware.SensorManager sensors;
         private float lastAngle = -1f;
 
+        // Main thread chooses the latest pose. The GL thread owns the texture.
+        // Never queue a history of obsolete requests during fast reversals.
+        private HingeFrames track;
+        private volatile HingeFrames following;
+        private HingeFrames painted; // GL only
+        private int poseStillGeneration = -1, lastGlPose = -1;
+        private int trackGeneration, wantedPose = -1, shownPose = -1;
+        private boolean readingPose, destroyed, hingeRegistered;
+        private long saverChecked;
+        private boolean hingeSaving;
+        private float[] poseCrop;
+        private long poseCount, lastSensorNs, lastPoseDelay;
+
+        private void resetTrack() {
+            trackGeneration++;
+            following = track = null;
+            readingPose = false;
+            shownPose = wantedPose = -1;
+            gl.post(() -> painted = null);
+        }
+
+        private void loadTrack(float[] c) {
+            if (isPreview() || !hingeRegistered || !prefs.getBoolean(HingeFrames.KEY, false)
+                    || !HingeFrames.supports(item) || Store.saving(UnfoldWallpaperService.this, prefs)) return;
+            if (Store.COVER.equals(screen)) {
+                // Some Folds create the inner engine only after switching displays.
+                if (item.id.equals(prefs.getString(Store.activeKey(Store.INNER), null)))
+                    HingeFrames.prepare(UnfoldWallpaperService.this, item, null);
+                return;
+            }
+            if (!Store.INNER.equals(screen)) return;
+            int generation = trackGeneration;
+            poseCrop = c;
+            HingeFrames.prepare(UnfoldWallpaperService.this, item, ready -> {
+                if (destroyed || generation != trackGeneration || ready == null) return;
+                track = ready;
+                followAngle();
+            });
+        }
+
+        private boolean followAngle() {
+            if (track == null || destroyed || !visible || lastAngle < 0 || !hingeRegistered
+                    || !Store.INNER.equals(screen)) return false;
+            long now = SystemClock.elapsedRealtime();
+            if (saverChecked == 0 || now - saverChecked > 1000) {
+                hingeSaving = Store.saving(UnfoldWallpaperService.this, prefs);
+                saverChecked = now;
+            }
+            if (hingeSaving) {
+                if (following != null) {
+                    following = null;
+                    shownPose = wantedPose = -1;
+                    gl.post(() -> showStill(false));
+                }
+                return false;
+            }
+            pendingPlay = false;
+            physicalAt = 0;
+            if (following == null) {
+                following = track;
+                pausePlayer();
+                armAt = 0;
+                shownPose = wantedPose = -1;
+                log(L.t("Шарнир: угол при показе ") + Math.round(lastAngle) + "°");
+            }
+            wantedPose = HingeFrames.position(lastAngle, wantedPose);
+            pumpPose();
+            return true;
+        }
+
+        private void pumpPose() {
+            HingeFrames owner = following;
+            if (owner == null || !visible || readingPose || shownPose == wantedPose) return;
+            readingPose = true;
+            int index = wantedPose;
+            int generation = trackGeneration;
+            long event = lastSensorNs;
+            float[] framing = poseCrop;
+            owner.read(index, bitmap -> {
+                if (owner != track || destroyed) return;
+                if (bitmap == null) { fallbackPose(); return; }
+                if (!visible || following != owner) {
+                    owner.returned(bitmap);
+                    readingPose = false;
+                    return;
+                }
+                gl.post(() -> {
+                    boolean draw = following == owner && glVisible;
+                    boolean ok = false;
+                    if (draw) {
+                        try {
+                            // Keep the original full-resolution final still when fully open.
+                            boolean full = index == HingeFrames.LAST && holdBmp != null
+                                    && "end".equals(prefs.getString(Store.KEY_HOLD, "end"))
+                                    && poseStillGeneration == generation;
+                            scene.setStill(full ? holdBmp : bitmap);
+                            if (scene.hasStill()) {
+                                awaitFrame = false;
+                                animStart = -1;
+                                liveArmed = stillIsStart = false;
+                                mode = M_STILL;
+                                stillCrop = framing;
+                                painted = owner;
+                                lastGlPose = index;
+                                render();
+                                ok = true;
+                            }
+                        } catch (RuntimeException | OutOfMemoryError ignored) { }
+                    }
+                    boolean success = ok;
+                    main.post(() -> {
+                        if (owner != track || destroyed) return;
+                        owner.returned(bitmap);
+                        readingPose = false;
+                        if (following != owner || !visible) return;
+                        if (draw && !success) { fallbackPose(); return; }
+                        if (success) {
+                            shownPose = index;
+                            poseCount++;
+                            lastPoseDelay = (SystemClock.elapsedRealtimeNanos() - event) / 1_000_000;
+                        }
+                        pumpPose();
+                    });
+                });
+            });
+        }
+
+        private void fallbackPose() {
+            resetTrack();
+            log(L.t("Шарнир: обычное видео"));
+            if (visible) { lastPlayAt = 0; request(); }
+        }
+
+        private boolean poseShown() {
+            return painted != null && painted == following;
+        }
+
+
+
         // GL-поток
         private int mode = M_BLANK;
         private boolean awaitFrame;
@@ -194,7 +333,7 @@ public class UnfoldWallpaperService extends WallpaperService {
             android.hardware.Sensor hinge = sensors.getDefaultSensor(android.hardware.Sensor.TYPE_HINGE_ANGLE);
             if (hinge == null) return;
             sensors.unregisterListener(hingeListener);
-            sensors.registerListener(hingeListener, hinge, delay);
+            hingeRegistered = sensors.registerListener(hingeListener, hinge, delay);
             hingeDelay = delay;
         }
 
@@ -241,7 +380,7 @@ public class UnfoldWallpaperService extends WallpaperService {
             sensors = (android.hardware.SensorManager) getSystemService(Context.SENSOR_SERVICE);
             android.hardware.Sensor hinge = sensors.getDefaultSensor(android.hardware.Sensor.TYPE_HINGE_ANGLE);
             if (hinge != null) {
-                sensors.registerListener(hingeListener, hinge, android.hardware.SensorManager.SENSOR_DELAY_FASTEST);
+                hingeRegistered = sensors.registerListener(hingeListener, hinge, android.hardware.SensorManager.SENSOR_DELAY_FASTEST);
                 hingeDelay = android.hardware.SensorManager.SENSOR_DELAY_FASTEST;
             }
 
@@ -255,11 +394,14 @@ public class UnfoldWallpaperService extends WallpaperService {
             @Override
             public void onSensorChanged(android.hardware.SensorEvent e) {
                 float a = e.values[0];
+                if (!Float.isFinite(a) || a < 0 || a > 180.5f || destroyed) return;
                 if (lastAngle >= 0) {
                     if (lastAngle < 12f && a >= 12f) { mark("unfold_at"); armStart(Store.INNER); W27App.ev("раскрывают телефон"); }
                     else if (lastAngle > 150f && a <= 150f) { mark("fold_at"); armStart(Store.COVER); W27App.ev("складывают телефон"); }
                 }
                 lastAngle = a;
+                lastSensorNs = e.timestamp;
+                followAngle();
             }
             @Override
             public void onAccuracyChanged(android.hardware.Sensor s, int acc) { }
@@ -303,6 +445,8 @@ public class UnfoldWallpaperService extends WallpaperService {
 
         @Override
         public void onDestroy() {
+            destroyed = true;
+            resetTrack();
             super.onDestroy();
             LIVE.remove(this);
             if (sensors != null) { sensors.unregisterListener(hingeListener); sensors.unregisterListener(tilt); }
@@ -368,6 +512,11 @@ public class UnfoldWallpaperService extends WallpaperService {
         public void onVisibilityChanged(boolean v) {
             trace(v ? "видно" : "скрыто");
             visible = v;
+            saverChecked = 0;
+            if (!v) {
+                following = null;
+                gl.post(() -> painted = null);
+            }
             glVisible = v;
             updateTiltSensor();
             if (v) {
@@ -401,6 +550,7 @@ public class UnfoldWallpaperService extends WallpaperService {
                 recoverAt = SystemClock.elapsedRealtime();
                 prepareVideo(Lib.source(UnfoldWallpaperService.this, item, slot));
             }
+            followAngle();
             boolean once = playOnceAt > 0 && SystemClock.elapsedRealtime() - playOnceAt < 15000;
             if (once) { playOnceAt = 0; log(L.t("проиграть анимацию — по кнопке")); }
             if (once || Store.always(UnfoldWallpaperService.this, prefs)) request();
@@ -419,7 +569,7 @@ public class UnfoldWallpaperService extends WallpaperService {
          * снова никто не собирается — тогда плеер стоял бы на случайном промежуточном кадре. Ставим кадр остановки.
          */
         private void settleInterrupted() {
-            if (reverseMode || player == null || !prepared || isPlayingSafe()) return;
+            if (following != null || reverseMode || player == null || !prepared || isPlayingSafe()) return;
             int pos, stop;
             try { pos = player.getCurrentPosition(); stop = stopPoint(); } catch (IllegalStateException e) { return; }
             if (pos >= stop - 80) return;                    // уже на кадре остановки
@@ -468,7 +618,7 @@ public class UnfoldWallpaperService extends WallpaperService {
 
         @Override
         public void onSharedPreferenceChanged(SharedPreferences p, String key) {
-            if (key == null || key.startsWith("active_") || "library_rev".equals(key) || Store.KEY_HOLD.equals(key)) {
+            if (key == null || key.startsWith("active_") || "library_rev".equals(key) || Store.KEY_HOLD.equals(key) || HingeFrames.KEY.equals(key) || Store.SYS_SAVER.equals(key)) {
                 main.post(() -> { loadedSig = null; loadItem(); });
             }
             if (Store.SYS_COLORS.equals(key)) main.post(this::notifyColorsChanged);
@@ -494,7 +644,7 @@ public class UnfoldWallpaperService extends WallpaperService {
         }
 
         private void loadItem() {
-            if (screen == null) return;
+            if (destroyed || screen == null) return;
             String id = prefs.getString(Store.activeKey(screen), null);
             String lockId = prefs.getString(Store.lockKey(screen), null);
             if (lockId != null && keyguardLocked() && Lib.get(UnfoldWallpaperService.this, lockId) != null) id = lockId;
@@ -508,6 +658,13 @@ public class UnfoldWallpaperService extends WallpaperService {
                     + "|" + prefs.getString(Store.KEY_HOLD, "end");
             if (sig.equals(loadedSig)) return;
             loadedSig = sig;
+            boolean changingHinge = track != null || HingeFrames.supports(it) && prefs.getBoolean(HingeFrames.KEY, false);
+            resetTrack();
+            saverChecked = 0;
+            if (changingHinge) gl.post(() -> {
+                if (mode == M_VIDEO) mode = M_STILL;
+                awaitFrame = false;
+            });
             long t0 = SystemClock.uptimeMillis();
             releasePlayer();
 
@@ -528,6 +685,8 @@ public class UnfoldWallpaperService extends WallpaperService {
 
             log("загрузка обоев (" + screen + "): " + item.name + " · " + (SystemClock.uptimeMillis() - t0) + " мс");
             if (slot.video()) {
+                int sourceGeneration = trackGeneration;
+                loadTrack(c);
                 File start = Lib.still(UnfoldWallpaperService.this, item, slot, "start");
                 File hold = Lib.still(UnfoldWallpaperService.this, item, slot,
                         "end".equals(prefs.getString(Store.KEY_HOLD, "end")) ? "end" : "mid");
@@ -551,7 +710,7 @@ public class UnfoldWallpaperService extends WallpaperService {
                         crop = c;
                         stillCrop = c;
                         if (wantStart) startBmp = fb; else holdBmp = fb;
-                        if (mode != M_VIDEO && !awaitFrame && fb != null) {
+                        if (!poseShown() && mode != M_VIDEO && !awaitFrame && fb != null) {
                             awaitFrame = false;
                             scene.setStill(fb);
                             mode = M_STILL;
@@ -564,6 +723,12 @@ public class UnfoldWallpaperService extends WallpaperService {
                         if (gen != stillGen) return;
                         startBmp = sb;
                         holdBmp = hb;
+                        poseStillGeneration = sourceGeneration;
+                        if (poseShown() && lastGlPose == HingeFrames.LAST && hb != null
+                                && "end".equals(prefs.getString(Store.KEY_HOLD, "end"))) {
+                            scene.setStill(hb);
+                            render();
+                        }
                         updateColors(holdBmp);
                         // Кадры пришли из фона — если видео уже пошло, не перебиваем его (иначе экран «мигал»
                         // при разблокировке: картинка вклинивалась поверх играющей анимации)
@@ -739,6 +904,7 @@ public class UnfoldWallpaperService extends WallpaperService {
         private void request() { request(0); }
 
         private void request(long phys) {
+            if (followAngle()) return;
             // Защита от двойного запуска: при закрытии телефона сразу после перехода приходит ещё и
             // «экран включён» — из-за этого ролик начинался заново и было видно рывок.
             if (phys == 0 && SystemClock.elapsedRealtime() - lastPlayAt < 1500) {
@@ -753,7 +919,7 @@ public class UnfoldWallpaperService extends WallpaperService {
         }
 
         private void tryPlay() {
-            if (!pendingPlay || !visible || item == null) return;
+            if (!pendingPlay || !visible || item == null || followAngle()) return;
             if (Store.saving(UnfoldWallpaperService.this, prefs)) {
                 // Экономия заряда: без анимации, сразу финальный кадр
                 pendingPlay = false;
@@ -839,6 +1005,7 @@ public class UnfoldWallpaperService extends WallpaperService {
 
         /** Неподвижный кадр: начало анимации (start=true) или кадр остановки. */
         private void showStill(boolean start) {
+            if (poseShown()) return;
             Bitmap b = start ? startBmp : holdBmp;
             if (b == null) return;
             awaitFrame = false;
@@ -858,6 +1025,7 @@ public class UnfoldWallpaperService extends WallpaperService {
             @Override public void run() {
                 if (!visible || isPreview()) return;
                 main.postDelayed(this, 4000);
+                if (followAngle()) return;
                 if (reverseMode || liveScene != null || slot == null || !slot.video()) return;
                 long now = SystemClock.elapsedRealtime();
                 if (pendingPlay && now - pendingAt < 6000) return;      // запуск ещё может состояться
@@ -919,12 +1087,15 @@ public class UnfoldWallpaperService extends WallpaperService {
                 catch (Throwable e) { v = "плеер в ошибке"; }
             }
             return "обои " + screen + (visible ? " (видно)" : " (скрыто)") + ": кадр " + (ago < 0 ? "ещё не было" : ago + " мс назад")
-                    + " · " + v + (preparing ? " · готовится" : "");
+                    + " · " + v + (preparing ? " · готовится" : "")
+                    + (track == null ? "" : " · hinge " + lastAngle + "° " + shownPose + "/"
+                    + HingeFrames.LAST + " · frames=" + poseCount + " · event→draw=" + lastPoseDelay + "ms");
         }
 
         @Override
         public void onFrameAvailable(SurfaceTexture st) {
             scene.latchVideo();
+            if (poseShown()) return;
             frameAt = SystemClock.uptimeMillis();
             if (awaitFrame) { awaitFrame = false; mode = M_VIDEO; }
             if (mode == M_VIDEO) { applyFx(); scene.drawVideo(crop, 1f, 1f); }
