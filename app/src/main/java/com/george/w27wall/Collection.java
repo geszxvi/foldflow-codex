@@ -109,7 +109,8 @@ final class Collection {
         String[][] defs = {
             {"alloy_3", "Сплав", "Alloy"},
             {"aurora_3", "Аврора", "Aurora"},
-            {"origami_3", "Оригами", "Origami"}
+            {"origami_3", "Оригами", "Origami"},
+            {"resonance_1", "Резонанс", "Resonance"}
         };
         for (String[] d : defs) {
             boolean exists = false;

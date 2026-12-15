@@ -24,15 +24,17 @@ def clip(f,wh,n):
         assert diff.max()<2.5*np.median(neighbors) and diff.max()>.25
     return v
 for name in sys.argv[2:]:
-    old=not name.endswith(('_2','_3'))
-    c=clip(folder/(name+'_cover.mp4'),'1080x2520',None if old else 145)
-    i=clip(folder/(name+'_inner.mp4'),'2256x2504',None if old else 181)
+    ring=name=='resonance_1'
+    old=not ring and not name.endswith(('_2','_3'))
+    cover,inner,phone=(120,210,330) if ring else (145,181,325)
+    c=clip(folder/(name+'_cover.mp4'),'1080x2520',None if old else cover)
+    i=clip(folder/(name+'_inner.mp4'),'2256x2504',None if old else inner)
     if old: continue
-    p=clip(folder/(name+'_phone.mp4'),'1080x2520',325)
+    p=clip(folder/(name+'_phone.mp4'),'1080x2520',phone)
     def single(role,k,vf):
         return np.frombuffer(sp.check_output([ff,'-v','error','-threads','3','-i',folder/(name+'_'+role+'.mp4'),
            '-vf',f'select=eq(n\\,{k}),'+vf,'-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','-']),dtype=np.uint8)
-    a=single('cover',142,'crop=1080:2504:0:8')
+    a=single('cover',cover-3,'crop=1080:2504:0:8')
     b=single('inner',0,'crop=1080:2504:588:0')
     seam=abs(a.astype('int16')-b).mean()
     assert seam<5,seam

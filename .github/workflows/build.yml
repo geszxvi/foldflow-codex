@@ -20,12 +20,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify the nine packaged 60 FPS videos and both display holds
+      - name: Verify the packaged 60 FPS videos and both display holds
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
           python -m pip install numpy==2.2.6
-          python tools/final/checkMotion.py app/src/main/assets/foldflow_beta alloy_3 aurora_3 origami_3
+          python tools/final/checkMotion.py app/src/main/assets/foldflow_beta alloy_3 aurora_3 origami_3 resonance_1
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.14.3
