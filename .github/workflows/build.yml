@@ -30,6 +30,7 @@ jobs:
           sudo apt-get install -y ffmpeg
           python -m pip install numpy==2.2.6
           python tools/final/checkMotion.py app/src/main/assets/foldflow_beta alloy_3 aurora_3 origami_3 resonance_1
+          python tools/pairs/checkLaunch.py app/src/main/assets/launch
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.14.3

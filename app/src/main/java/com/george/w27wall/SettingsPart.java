@@ -188,7 +188,6 @@ abstract class SettingsPart extends LibraryPart {
     }
 
     String animationSummary() {
-        if (prefs.getBoolean(HingeFrames.KEY, false) && Store.foldable(this)) return L.t("Шарнир · две пары");
         String mode = Store.always(this, prefs) ? L.t("При каждом показе") : L.t("При раскрытии");
         String hold = "middle".equals(prefs.getString(Store.KEY_HOLD, "end")) ? L.t("середина") : L.t("конец");
         String sp = prefs.getString(Store.KEY_SPEED, "1").replace('.', ',') + "×";
@@ -220,28 +219,6 @@ abstract class SettingsPart extends LibraryPart {
     }
 
     // ----- подстраница «Анимация» -----
-
-    private void prepareHingeStatus(TextView status) {
-        android.hardware.SensorManager mgr = getSystemService(android.hardware.SensorManager.class);
-        if (mgr == null || mgr.getDefaultSensor(android.hardware.Sensor.TYPE_HINGE_ANGLE) == null) {
-            status.setText(L.t("Датчик угла недоступен"));
-            return;
-        }
-        Lib.Item active = Lib.get(this, prefs.getString(Store.activeKey(Store.INNER), null));
-        if (!HingeFrames.supports(active)) {
-            status.setText(L.t("Примени «Магнетизм» или «Резонанс» на внутренний экран."));
-            return;
-        }
-        if (Store.saving(this, prefs)) {
-            status.setText(L.t("После отключения экономии заряда открой этот раздел снова."));
-            return;
-        }
-        status.setText(L.t("Шарнир: подготовка кадров"));
-        HingeFrames.prepare(this, active, frames -> {
-            if (!isDestroyed() && prefs.getBoolean(HingeFrames.KEY, false))
-                status.setText(L.t(frames == null ? "Шарнир: обычное видео" : "Шарнир: кадры готовы"));
-        });
-    }
 
     void buildAnimationPage(LinearLayout col) {
         TextView play = Glass.pill(this, L.t("Проиграть анимацию"), true);
@@ -276,13 +253,6 @@ abstract class SettingsPart extends LibraryPart {
         c1.addView(segmented(Store.KEY_HOLD, "end", "middle", L.t("Конец"), L.t("Середина")));
         col.addView(c1, lp(16));
 
-        if (fold) {
-            TextView status = Glass.text(this, "", 13, Glass.WHITE, false);
-            col.addView(featureCard(L.t("По углу шарнира · эксперимент"),
-                    L.t("На внутреннем экране «Резонанс» и «Магнетизм» следуют за углом в обе стороны. Пауза при остановке. Скорость и точка остановки относятся к обычному видео."),
-                    HingeFrames.KEY, on -> { if (on) prepareHingeStatus(status); }, status), lp(12));
-            if (prefs.getBoolean(HingeFrames.KEY, false)) prepareHingeStatus(status);
-        }
         if (fold) col.addView(featureCard(L.t("Обратная анимация при закрытии"),
                 L.t("Когда складываете телефон, видео на внешнем экране проигрывается задом наперёд. ")
                         + L.t("Работает для видеообоев, кроме пар из коллекции Fold Flow 2 — у них своя анимация закрытия. Обратная версия видео готовится один раз."),

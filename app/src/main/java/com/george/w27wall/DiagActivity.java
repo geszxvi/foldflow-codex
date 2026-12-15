@@ -95,6 +95,28 @@ public class DiagActivity extends Activity {
         });
         col.addView(ai, lp(14));
 
+        LinearLayout launch = Glass.card(this);
+        boolean ru = L.russian();
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.addView(Glass.text(this, ru ? "Исходный запуск 12.8.7" : "Original 12.8.7 start",
+                15, Glass.WHITE, true), new LinearLayout.LayoutParams(0, -2, 1f));
+        Glass.Toggle original = new Glass.Toggle(this, p.getBoolean(PairLaunch.ORIGINAL, false));
+        original.setListener(on -> p.edit().putBoolean(PairLaunch.ORIGINAL, on).apply());
+        row.addView(original);
+        launch.addView(row);
+        TextView hint = Glass.text(this, ru
+                ? "«Магнетизм» и «Резонанс» на внутреннем экране. Выключено — быстрый старт. Включено — сохранённый ролик с обычным запуском. Для сравнения раскройте телефон с рабочего стола и вернитесь сюда."
+                : "Magnetism and Resonance on the inner screen. Off uses fast start. On plays the original saved clip with standard timing. Unfold from the home screen and return here to compare.",
+                12, Glass.TEXT_2, false);
+        hint.setPadding(0, Glass.dp(this, 6), 0, Glass.dp(this, 10));
+        launch.addView(hint);
+        String report = p.getString(PairLaunch.LAST, "");
+        launch.addView(Glass.text(this, report.isEmpty()
+                ? (ru ? "Пока нет замеров" : "No measurements yet")
+                : (ru ? "Последнее раскрытие\n" : "Last unfold\n") + report, 13, Glass.WHITE, false));
+        col.addView(launch, lp(14));
+
         // Проверка шарнира: какой точностью угол доходит до обычного приложения
         LinearLayout hc = Glass.card(this);
         hc.addView(Glass.text(this, L.t("Угол шарнира"), 15, Glass.WHITE, true));
@@ -116,7 +138,7 @@ public class DiagActivity extends Activity {
         col.addView(card, lp(14));
 
         TextView clear = Glass.pill(this, L.t("Очистить журнал"), false);
-        clear.setOnClickListener(v -> { Store.clearLog(this); build(); });
+        clear.setOnClickListener(v -> { Store.clearLog(this); p.edit().remove(PairLaunch.LAST).apply(); build(); });
         col.addView(clear, lp(14));
         TextView tr = Glass.pill(this, "Подробный журнал на 2 минуты", true);
         tr.setOnClickListener(v -> {

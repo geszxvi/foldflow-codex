@@ -16,7 +16,12 @@ void main(){
     gl_Position=vec4((gl_VertexID==1?3.:-1.),(gl_VertexID==2?3.:-1.),0.,1.);
 }"""
 def program(vert,frag):
-    return ctx.program(vertex_shader=vert,fragment_shader=frag.read_text(encoding='utf-8'))
+    source=frag.read_text(encoding='utf-8')
+    if '--quick-inner' in sys.argv and frag.name=='magnetism.frag':
+        source=source.replace('join=smoothstep(.02,.38,f);','join=smoothstep(0.,.38,f);')
+        source=source.replace('field=smoothstep(.08,.98,f);','field=smoothstep(.04,.98,f);')
+        source=source.replace('late=smoothstep(.014*i,','late=smoothstep(.006*i,')
+    return ctx.program(vertex_shader=vert,fragment_shader=source)
 gates={w:ctx.simple_framebuffer((w,2520),components=3) for w in (1080,2256)}
 if mode=='resonance':
     import array
@@ -45,6 +50,9 @@ def travel(t):
     return t*t*(6.-8.*t+3.*t*t)
 def flow(t):
     t=min(1.,max(0.,t))
+    if '--quick-inner' in sys.argv:
+        # Nonzero initial velocity, then the original soft landing.
+        return .26*(1.-(1.-t)**4)+.74*travel(t)
     return .58*travel(t)+.42*t*t*(3.-2.*t)
 start=time.monotonic()
 with ThreadPoolExecutor(4) as pool:
@@ -53,7 +61,7 @@ with ThreadPoolExecutor(4) as pool:
     frames=[119,329,0,59,162,183,212,263]+list(range(330))
     seen=set()
     for i in frames:
-        if i in seen: continue
+        if i in seen or ('--quick-inner' in sys.argv and i<119): continue
         seen.add(i)
         path=out/('f_%03d.png'%i)
         if path.exists(): continue

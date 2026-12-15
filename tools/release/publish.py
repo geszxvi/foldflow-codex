@@ -48,6 +48,13 @@ def verify(apk, signed):
         check({p for p in z.namelist() if p.startswith(prefix) and not p.endswith("/")} == required,
               "Embedded collection mismatch")
         check(all(z.getinfo(p).file_size > 0 for p in required), "Empty embedded media")
+        for name, digest in {
+            'magnetism_v1':'1faae3fb15938dd0be6b717cb00360bcd845c03ddb7582092beb272f521114e5',
+            'resonance_v2':'2abaa0932302f32d8e969225cffdfc0c6ef6b21dff510cc324d033c4ea9da1ae'
+        }.items():
+            clip = z.getinfo("assets/launch/" + name + "_inner.mp4")
+            check(clip.compress_type == zipfile.ZIP_STORED and hashlib.sha256(z.read(clip)).hexdigest() == digest,
+                  "Wrong or compressed launch clip")
         check(any((RAW.encode() in z.read(p)) for p in z.namelist() if re.fullmatch(r"classes\d*\.dex",p)),
               "Missing public channel URL")
     badging = sp.check_output([TOOLS/"aapt","dump","badging",apk],text=True)

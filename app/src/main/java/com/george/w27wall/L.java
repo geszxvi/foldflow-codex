@@ -36,16 +36,6 @@ final class L {
 
     static {
         Map<String, String> m = EN;
-        m.put("По углу шарнира · эксперимент", "Hinge angle · experimental");
-        m.put("На внутреннем экране «Резонанс» и «Магнетизм» следуют за углом в обе стороны. Пауза при остановке. Скорость и точка остановки относятся к обычному видео.", "On the inner display, Resonance and Magnetism follow the hinge in both directions and pause when you stop. Speed and stop position apply to regular playback.");
-        m.put("Шарнир: подготовка кадров", "Hinge: preparing frames");
-        m.put("Шарнир: кадры готовы", "Hinge: frames ready");
-        m.put("Шарнир: обычное видео", "Hinge: using regular video");
-        m.put("Шарнир: угол при показе ", "Hinge angle when shown: ");
-        m.put("Примени «Магнетизм» или «Резонанс» на внутренний экран.", "Apply Magnetism or Resonance to the inner screen.");
-        m.put("Шарнир · две пары", "Hinge control · two pairs");
-        m.put("Датчик угла недоступен", "Hinge sensor unavailable");
-        m.put("После отключения экономии заряда открой этот раздел снова.", "Reopen this page once battery saving is off.");
         m.put("Своё фото", "Your photo");
         m.put("Оба экрана", "Both screens");
         m.put("1 генерация", "1 generation");

@@ -12,6 +12,16 @@ public class W27App extends Application {
         super.onCreate();
         APP = getApplicationContext();
         L.init(this);                            // язык интерфейса: выбранный в настройках или системный
+        // Retire only the old experiment's disposable frame indexes.
+        android.content.SharedPreferences prefs = Store.prefs(this);
+        if (!prefs.getBoolean("cleanup_hinge_159", false)) Bg.run(() -> {
+            java.io.File[] files = getCacheDir().listFiles((dir, name) ->
+                    name.matches("hinge1-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}([.]tmp)?"));
+            if (files == null) return;
+            boolean cleared = true;
+            for (java.io.File f : files) if (f.isFile() && !f.delete()) cleared = false;
+            prefs.edit().remove("fx_hinge_pairs").putBoolean("cleanup_hinge_159", cleared).apply();
+        });
         Bg.run(() -> Net.trimCache(this));      // потолок кэша — 300 МБ
         Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {

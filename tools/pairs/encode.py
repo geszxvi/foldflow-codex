@@ -17,9 +17,12 @@ def export(inputs,vf,role,n):
     run(*inputs,'-filter_complex_threads','4','-filter_complex',vf+filt,
         '-map','[v]','-frames:v',str(n),'-r','60','-fps_mode','cfr','-an','-c:v','libx264','-preset','fast',
         '-threads','6','-crf','17' if role!='phone' else '18','-maxrate','35M','-bufsize','52M',
-        '-g','120','-pix_fmt','yuv420p','-colorspace','bt709','-color_primaries','bt709',
+        '-g','120', *(['-bf','0','-x264-params','rc-lookahead=40'] if '--quick-inner' in sys.argv else []),'-pix_fmt','yuv420p','-colorspace','bt709','-color_primaries','bt709',
         '-color_trc','bt709','-movflags','+faststart',path)
     print(path.name,path.stat().st_size,flush=True)
+if '--quick-inner' in sys.argv:
+    export(stream(119),'[0]crop=2256:2504:0:8,','inner',210)
+    sys.exit(0)
 # Raw frame 119 is the reference pose on both screens. End the cover
 # reader before the gate switches resolution. Reuse 119 during the hold.
 cover=['-t','1.86666667',*stream(0)]
