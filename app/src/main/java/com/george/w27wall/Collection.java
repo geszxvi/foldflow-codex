@@ -107,9 +107,9 @@ final class Collection {
     // Only the beta package contains these generated videos. Production collection stays remote and unchanged.
     private static void addBetaPairs(List<Pair> out, boolean en) {
         String[][] defs = {
-            {"alloy_2", "Сплав", "Alloy"},
-            {"aurora_2", "Аврора", "Aurora"},
-            {"origami_2", "Оригами", "Origami"}
+            {"alloy_3", "Сплав", "Alloy"},
+            {"aurora_3", "Аврора", "Aurora"},
+            {"origami_3", "Оригами", "Origami"}
         };
         for (String[] d : defs) {
             boolean exists = false;

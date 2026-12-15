@@ -6,7 +6,7 @@ source=Path(sys.argv[1])
 dest=Path(sys.argv[2])
 dest.mkdir(exist_ok=True,parents=True)
 name=sys.argv[3]
-assert name in ('alloy_2','aurora_2','origami_2')
+assert name in ('alloy_3','aurora_3','origami_3')
 def path(n):
     return source/f'f_{n:03}.png'
 def output(suffix):
@@ -19,7 +19,8 @@ def export(inputs,vf,role,n):
     # Both sides of the seam derive from the same raw frame. Keep the final pose
     # locked through the player's end hold and round-off in hardware decoders.
     filt='scale=out_color_matrix=bt709:flags=accurate_rnd+full_chroma_int,format=yuv420p'
-    if name=='aurora_2': filt+=',hqdn3d=1.35:1.0:1.7:1.2'
+    if name=='aurora_3': filt+=',hqdn3d=1.35:1.0:1.7:1.2'
+    if name=='alloy_3': filt+=',hqdn3d=1.65:1.25:1.6:1.2'
     filt+=',setsar=1,settb=1/60,setpts=N[v]'
     target=output(role+'.mp4')
     run(*inputs,'-filter_complex_threads','3','-filter_complex',vf+filt,

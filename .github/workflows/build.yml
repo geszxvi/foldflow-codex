@@ -25,7 +25,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg
           python -m pip install numpy==2.2.6
-          python tools/final/checkMotion.py app/src/main/assets/foldflow_beta alloy_2 aurora_2 origami_2
+          python tools/final/checkMotion.py app/src/main/assets/foldflow_beta alloy_3 aurora_3 origami_3
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.14.3
@@ -33,14 +33,15 @@ jobs:
         run: gradle :app:assembleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         id: artifact
+        if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
         with:
           name: FoldFlow-2-unsigned
           path: app/build/outputs/apk/release/*-unsigned.apk
           if-no-files-found: error
 
-      - name: Transfer verified APK through unreferenced private blobs when artifact storage is full
-        if: steps.artifact.outcome == 'failure' && github.repository == 'geszxvi/foldflow-codex'
+      - name: Transfer verified APK for local signing through unreferenced private blobs
+        if: github.repository == 'geszxvi/foldflow-codex' && (github.event_name == 'push' || steps.artifact.outcome == 'failure')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

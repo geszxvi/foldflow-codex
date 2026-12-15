@@ -620,7 +620,7 @@ abstract class LibraryPart extends DiscoverPart {
         if (same == null) {
             String nm = "Fold Flow 2 · " + p.name;
             for (Lib.Item x : Lib.all(this)) if (x.kept && "collection".equals(x.tag) && (nm.equals(x.name) || ("Fold Flow · " + p.name).equals(x.name))) { older = x; break; }
-            if (older != null && !Net.online(this)) { same = older; older = null; }   // без сети — открыть, что есть
+            if (older != null && !p.cover.startsWith("asset://foldflow_beta/") && !Net.online(this)) { same = older; older = null; }   // без сети — открыть, что есть
         }
         if (same != null) {                              // эта пара уже в «Моих обоях» — открыть её, а не качать заново
             Intent x = new Intent(this, ApplyActivity.class);

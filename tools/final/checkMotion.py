@@ -24,7 +24,7 @@ def clip(f,wh,n):
         assert diff.max()<2.5*np.median(neighbors) and diff.max()>.25
     return v
 for name in sys.argv[2:]:
-    old=not name.endswith('_2')
+    old=not name.endswith(('_2','_3'))
     c=clip(folder/(name+'_cover.mp4'),'1080x2520',None if old else 145)
     i=clip(folder/(name+'_inner.mp4'),'2256x2504',None if old else 181)
     if old: continue
@@ -39,6 +39,11 @@ for name in sys.argv[2:]:
     def wings(frame): return np.mean(np.concatenate((frame[:,:94],frame[:,-94:]),axis=1).max(axis=-1)>30)
     first,last=wings(i[0]),wings(i[-1])
     print('seam %.3f, wings %.2f -> %.2f'%(seam,first,last),flush=True)
-    assert first<.02 and last>.12
-    if name=='origami_2':
+    # Only the droplet design requires empty wings in the joint pose.
+    assert last>.12
+    if name in ('aurora_3','origami_3'):
+        assert first>.12
+    else:
+        assert first<.02
+    if name in ('origami_2','origami_3'):
         assert min(f[175:330,:82].mean() for f in i[-35:])>10

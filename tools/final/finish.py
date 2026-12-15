@@ -14,6 +14,7 @@ bpy.ops.wm.open_mainfile(filepath=str(src),load_ui=False)
 scene=bpy.context.scene
 camera=scene.camera
 def gpu():
+    bpy.context.preferences.system.use_gpu_subdivision=False
     p=bpy.context.preferences.addons['cycles'].preferences
     p.compute_device_type='OPTIX'
     p.refresh_devices()
@@ -120,11 +121,12 @@ def retime():
     scene.render.image_settings.color_depth='8'
     scene.render.use_file_extension=True
     scene.render.use_persistent_data=design!='Ribbons'
-    scene.cycles.samples={'Mercury':20,'Silk':36,'Ribbons':24}[design]
-    scene.cycles.filter_width={'Mercury':1.68,'Silk':3.7,'Ribbons':1.55}[design]
+    scene.cycles.samples={'Mercury':40,'Silk':36,'Ribbons':24}[design]
+    scene.cycles.filter_width={'Mercury':1.68,'Silk':3.0,'Ribbons':1.55}[design]
     scene.cycles.use_adaptive_sampling=True
     scene.cycles.adaptive_min_samples=6
-    scene.cycles.adaptive_threshold=.027
+    scene.cycles.adaptive_threshold=.018 if design=='Mercury' else .027
+    if design=='Mercury': scene.cycles.adaptive_min_samples=12
     scene.render.filepath='//frames/f_'
     bpy.context.preferences.filepaths.save_version=0
     for b in list(bpy.data.texts):
@@ -135,6 +137,36 @@ def retime():
 
 def prepare(actors):
     if design=='Mercury':
+        # A single controlled reflection from the softbox dome. No secondary
+        # images of adjacent droplets or of the meniscus inside the metal.
+        for body in actors:
+            body.visible_glossy=False
+            for m in body.modifiers:
+                if m.type=='SUBSURF':
+                    m.render_levels=1
+            if not any(m.type=='SUBSURF' for m in body.modifiers):
+                body.modifiers.new('Continuous rim','SUBSURF').render_levels=1
+            for material in body.data.materials:
+                for n in material.node_tree.nodes:
+                    if 'Roughness' in n.inputs: n.inputs['Roughness'].default_value=.092
+            if not body.data.shape_keys: continue
+            # Relax every pose on the same adjacency graph, preserving the
+            # displacement between poses and the overall volume of the drop.
+            edges=np.empty(len(body.data.edges)*2,np.int32)
+            body.data.edges.foreach_get('vertices',edges)
+            edges=edges.reshape(-1,2)
+            l,r=np.vstack((edges,edges[:,::-1])).T
+            degree=np.bincount(l)[:,None]
+            basis=xyz(body.data.shape_keys.key_blocks[0]).astype(float)
+            center=basis.mean(0)
+            smooth=basis.copy()
+            for _ in range(48 if len(basis)>30000 else 19):
+                smooth=.27*smooth+.73*np.stack([np.bincount(l,smooth[r,k]) for k in range(3)],axis=1)/degree
+            delta=(smooth-center)*basis.std(0)/smooth.std(0)+center-basis
+            for block in body.data.shape_keys.key_blocks:
+                block.data.foreach_set('co',np.ascontiguousarray(xyz(block)+delta,dtype='f').ravel())
+            body.data.vertices.foreach_set('co',np.ascontiguousarray(basis+delta,dtype='f').ravel())
+            body.data.update()
         # Diffuse the surface of the same manifold to make a softened compact state.
         o=actors[0]
         verts=xyz(o.data.shape_keys.key_blocks[0]).astype(float)
@@ -176,51 +208,73 @@ def folded_shapes(actors):
         v=xyz(o.data.shape_keys.key_blocks[0])
         x,y,z=v.T
         if design=='Silk':
-            # Turn a bias-cut sheet into a vertical, loosely pleated scarf.
-            r=x/4.4
-            height=y/4.5
-            phi=2.55*height+.35
-            pleat=pi*(1.9*r+.21*np.sin(2.4*height+.7))
-            folded=np.stack((.69*r*(.91+.14*np.cos(2.8*height))+.245*np.sin(phi)+.036*np.sin(pleat),
-                            3.92*height+.18*r*np.sin(phi+.7)+.13*np.cos(2.9*r-.9*height),
-                            .077*z+.114*np.cos(pleat)+.26*r*np.sin(phi)+.072*np.sin(4*height)),axis=1)
-            # Held sides travel at different speeds along the drape.
-            flex=np.stack((.34*r*np.sin(2.08*y-.6)+.19*np.sin(y),
-                           .13*np.sin(1.48*x-1.19*y),.114*np.sin(2.63*x+.57*y)),axis=1)
+            # Cross the grain with a pair of softer travelling ridges. No
+            # edge of the material enters either camera gate.
+            phase=1.84*x-1.42*y+.66*np.sin(x+.78*y)
+            d=np.zeros_like(v)
+            pair=[]
+            for n in range(2):
+                d[:,2]=.048*np.cos(phase-n*pi/2)*(.8+.2*np.cos(1.6*y+.5*x))
+                pair.append(morph(o,'Cross current '+str(n),v+d))
+            keys.append(pair)
+            # Directional falloff at the top of the installation keeps the
+            # clock readable, including when a white specular peak passes.
+            tree=o.data.materials[0].node_tree
+            bs=next(n for n in tree.nodes if 'Roughness' in n.inputs)
+            geom=tree.nodes.new('ShaderNodeNewGeometry')
+            sep=tree.nodes.new('ShaderNodeSeparateXYZ')
+            zone=tree.nodes.new('ShaderNodeMapRange')
+            zone.interpolation_type='SMOOTHERSTEP'
+            for i,val in enumerate([.40,2.52,1.0,.22],1): zone.inputs[i].default_value=val
+            mul=tree.nodes.new('ShaderNodeVectorMath')
+            mul.operation='SCALE'
+            mul.inputs[0].default_value=(.94,.96,1.)
+            tree.links.new(geom.outputs['Position'],sep.inputs[0])
+            tree.links.new(sep.outputs['Y'],zone.inputs[0])
+            tree.links.new(zone.outputs[0],mul.inputs['Scale'])
+            tree.links.new(mul.outputs[0],bs.inputs['Color'])
         else:
-            # Bundle each strip around the same axis. Outside leaves lag the centre.
-            h=np.clip((y+5.4)/8.1,0,1)
+            # The six metal strips are already curved across the cover.
+            # Shape changes follow the rail instead of collapsing the X axis.
             b=(j-2.5)/2.5
-            folded=np.stack(((.278*x-.064*np.maximum(x-1.6,0))*(.09+.91*np.sin(pi*h)**.74)+.119*np.sin(1.12*y+.42*j)*h+.077*b*h-.116,
-                             .53*y+.59+.19*b-.095*np.cos(1.4*x+j)-1.45*np.maximum(0,-y-2.1)**1.17,
-                             .39*z+.061*np.sin(1.83*y+j*.63)+.064*x),axis=1)
-            flex=np.stack((.16*np.sin(1.1*y+.59*j)+.14*b,
-                            .09*np.cos(1.17*x+.8*j),.095*np.sin(1.72*y+.6*j)),axis=1)
-        keys.append((morph(o,'Gather',folded),morph(o,'Release',v+flex)))
+            yaw=.33*np.sin(.95*y+.34*j)+.12*b
+            lip=.22*np.sin(1.33*x+.57*y-.32*j)
+            sweep=np.stack((yaw-.11*y,lip+.095*b,.14*np.cos(1.17*x-.64*y+.43*j)),axis=1)
+            roll=np.stack((.095*np.sin(1.12*y+.42*j),.13*np.cos(1.18*x-.36*j),
+                       .154*np.sin(1.05*x+.87*y-.51*j)),axis=1)
+            keys.append((morph(o,'Bias-cut arc',v+sweep),morph(o,'Turn into light',v+roll)))
     return keys
 
 def animate_surface(o,j,f,c,t,a,u,extra):
     if design=='Silk':
-        q=arrival(t/.96)
-        for k in o.data.shape_keys.key_blocks[1:9]:
-            k.value*=.079+.921*q
-            k.keyframe_insert('value',frame=f)
-        scale=(.57+.43*c,.48+.52*c,.8+.2*c)
-        rz=-.105*(1-c)+.031*sin(pi*q)
-        pulse=.36*sin(2*pi*c)+.86*sin(2*pi*q)*sin(pi*q)
+        # Cover: the diagonals slide past one another. Inner: a longer
+        # counter-current opens the folds outwards to the original broad drape.
+        h=arrival((f-1)/132)
+        p=4.18*(h-1)+3.36*a
+        for i,k in enumerate(o.data.shape_keys.key_blocks[1:9]):
+            m=i//2
+            phi=[4.25,5.63,-2.14,1.9][m]*.54+([1.,1.24,-.58,.69][m])*(p-3.36)
+            key(k,'value',f,cos(phi-(i%2)*pi/2)*([.94,.77,.94,.92][m]+.06*a))
+        for i,k in enumerate(extra[j]):
+            key(k,'value',f,(1-.9*a)*cos(-p*.91-i*pi/2))
+        key(o,'scale',f,(1.27-.18*h-.09*a,1.20-.16*h-.04*a,1.1-.1*a))
+        key(o,'location',f,(.28*(1-h)-.13*(1-a),.15*(1-h),0))
+        key(o,'rotation_euler',f,(0,0,-.116+.15*h-.034*a))
     else:
-        delay=.034*abs(j-2.5)+.01*j
-        q=arrival((t-delay)/(.90-delay))
-        for k in o.data.shape_keys.key_blocks[1:4]:
-            k.value*=.24+.76*q
-            k.keyframe_insert('value',frame=f)
-        scale=(.62+.38*c,.67+.33*c,.77+.23*c)
-        rz=(.14*(1-c)+.039*(j-2.5)*sin(q*pi))
-        pulse=.36*sin(2*pi*c)+.67*sin(pi*q)
-    key(o,'scale',f,scale)
-    key(o,'rotation_euler',f,(0,0,rz))
-    key(extra[j][0],'value',f,1-q)
-    key(extra[j][1],'value',f,pulse)
+        b=(j-2.5)/2.5
+        lag=.043*j
+        h=arrival(((f-1)/135-lag)/(.98-lag))
+        q=arrival((t-.028*j)/(.93-.028*j))
+        fan,curl0,curl1=o.data.shape_keys.key_blocks[1:4]
+        key(fan,'value',f,-.89+.78*h+.61*q)
+        for i,k in enumerate([curl0,curl1]):
+            key(k,'value',f,cos(3.21*q+3.45*(h-1)-i*pi/2))
+        key(extra[j][0],'value',f,(1-.66*h)*(1-q))
+        key(extra[j][1],'value',f,.82*sin(pi*h)+.55*sin(pi*q))
+        key(o,'location',f,(-.13-.20*(1-h)+.13*q,
+            -.63*(1-h)-.33*(1-q)+.115*b*(1-q),.05*b*(1-q)))
+        key(o,'scale',f,(.76-.053*h+.293*q,.78+.07*h+.15*q,.82+.18*q))
+        key(o,'rotation_euler',f,(0,0,(.19-.11*b)*(1-h)-.136*(1-q)+.075*b*sin(pi*q)))
 gpu()
 if src.parent!=out: retime()
 render()
