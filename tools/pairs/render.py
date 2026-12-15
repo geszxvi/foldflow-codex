@@ -10,7 +10,7 @@ out.mkdir(parents=True,exist_ok=True)
 ctx=gl.create_standalone_context(require=430)
 print(ctx.info['GL_RENDERER'],flush=True)
 mode=sys.argv[2]
-assert mode in ('resonance','magnetism')
+assert mode in ('resonance','magnetism','morphogenesis')
 fullscreen="""#version 430
 void main(){
     gl_Position=vec4((gl_VertexID==1?3.:-1.),(gl_VertexID==2?3.:-1.),0.,1.);
@@ -36,7 +36,7 @@ if mode=='resonance':
     inner_vao=ctx.vertex_array(inner,[],ctx.buffer(faces))
     multisample=ctx.simple_framebuffer((2256,2520),components=4,samples=4)
 else:
-    prog=program(fullscreen,base/'magnetism.frag')
+    prog=program(fullscreen,base/(mode+'.frag'))
     vao=ctx.vertex_array(prog,[])
 def chunk(tag,b):
     return struct.pack('>I',len(b))+tag+b+struct.pack('>I',zlib.crc32(tag+b))
@@ -50,7 +50,7 @@ def travel(t):
     return t*t*(6.-8.*t+3.*t*t)
 def flow(t):
     t=min(1.,max(0.,t))
-    if '--quick-inner' in sys.argv:
+    if mode=='morphogenesis' or '--quick-inner' in sys.argv:
         # Nonzero initial velocity, then the original soft landing.
         return .26*(1.-(1.-t)**4)+.74*travel(t)
     return .58*travel(t)+.42*t*t*(3.-2.*t)

@@ -42,19 +42,9 @@ def git(*args):
 def verify(apk, signed):
     with zipfile.ZipFile(apk) as z:
         check(z.testzip() is None and len(z.namelist()) == len(set(z.namelist())), "Invalid ZIP")
-        prefix = "assets/foldflow_beta/"
-        required = {prefix + item + "_" + suffix for item in ("alloy_3","aurora_3","origami_3","resonance_1")
-                    for suffix in ("cover.mp4","inner.mp4","phone.mp4","thumb.jpg","phone.jpg")}
-        check({p for p in z.namelist() if p.startswith(prefix) and not p.endswith("/")} == required,
-              "Embedded collection mismatch")
-        check(all(z.getinfo(p).file_size > 0 for p in required), "Empty embedded media")
-        for name, digest in {
-            'magnetism_v1':'1faae3fb15938dd0be6b717cb00360bcd845c03ddb7582092beb272f521114e5',
-            'resonance_v2':'2abaa0932302f32d8e969225cffdfc0c6ef6b21dff510cc324d033c4ea9da1ae'
-        }.items():
-            clip = z.getinfo("assets/launch/" + name + "_inner.mp4")
-            check(clip.compress_type == zipfile.ZIP_STORED and hashlib.sha256(z.read(clip)).hexdigest() == digest,
-                  "Wrong or compressed launch clip")
+        check(not any(p.startswith(("assets/foldflow_beta/", "assets/launch/")) or
+                      p.lower().endswith(".mp4") for p in z.namelist()),
+              "Wallpapers must be downloaded from the network collection")
         check(any((RAW.encode() in z.read(p)) for p in z.namelist() if re.fullmatch(r"classes\d*\.dex",p)),
               "Missing public channel URL")
     badging = sp.check_output([TOOLS/"aapt","dump","badging",apk],text=True)
@@ -69,7 +59,7 @@ def verify(apk, signed):
 
 def live(path, expected):
     # Read as an anonymous client, including the canonical APK URL.
-    for attempt in range(24):
+    for attempt in range(45):
         try:
             url = RAW + path
             if path == "beta-app.json":
@@ -95,7 +85,7 @@ def push(paths, message):
 def await_public_ci():
     commit = git("rev-parse","HEAD")
     url = f"https://api.github.com/repos/{CHANNEL}/actions/workflows/publish-beta.yml/runs?head_sha={commit}&event=push"
-    for _ in range(24):
+    for _ in range(48):
         try:
             with urllib.request.urlopen(url,timeout=20) as r:
                 runs = json.load(r)["workflow_runs"]

@@ -2,7 +2,6 @@ package com.george.w27wall;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.content.res.AssetFileDescriptor;
 import android.media.MediaPlayer;
 import android.os.SystemClock;
 import java.io.File;
@@ -15,37 +14,82 @@ final class PairLaunch {
     static final String ORIGINAL = "diag_original_pair_start";
     static final String LAST = "diag_last_pair_start";
 
+    static final String READY = "pair_clip_ready_";
+
     static boolean supports(Lib.Item it) {
-        return it != null && "collection".equals(it.tag) && it.inner != null && it.inner.video()
-                && ("col:resonance_1".equals(it.origin) || "col:magnetism_v1".equals(it.origin));
+        return it != null && "collection".equals(it.tag) && it.pair() && it.inner.video()
+                && it.scene.isEmpty() && !it.origin.endsWith(":phone2");
     }
 
-    // Only the two precise network revisions have alternate cuts. Never substitute
-    // a loop for the bundled waves, a user edit, a phone cut or a future revision.
-    static boolean open(Context app, MediaPlayer player, String origin, File original) throws Exception {
-        boolean magnet = "col:magnetism_v1".equals(origin);
-        if (original.length() != (magnet ? 7007205L : 2071434L)) return false;
-        String expected = magnet ? "e8204fbc4c24c913a35fb8dcd0bea7404da77424ede830f778ca1b918177a4c6"
+    // Only installed pre-160 copies need an extra file. A fresh download already
+    // has the approved cut. Playback itself never waits for a network request.
+    private static String legacy(String origin, File original) {
+        if ("col:magnetism_v1".equals(origin) && original.length() == 7007205L) return "magnetism_v1";
+        if ("col:resonance_1".equals(origin) && original.length() == 2071434L) return "resonance_v2";
+        return null;
+    }
+
+    private static String digest(File file) throws Exception {
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        try (FileInputStream in = new FileInputStream(file)) {
+            byte[] chunk = new byte[65536];
+            int n;
+            while ((n = in.read(chunk)) != -1) sha.update(chunk, 0, n);
+        }
+        StringBuilder id = new StringBuilder();
+        for (byte b : sha.digest()) id.append(String.format(Locale.ROOT, "%02x", b & 255));
+        return id.toString();
+    }
+
+    private static File cut(File original) {
+        return new File(original.getParentFile(), original.getName() + ".fast.mp4");
+    }
+
+    private static boolean verified(Context app, String name, File orig, File fast) throws Exception {
+        boolean magnet = "magnetism_v1".equals(name);
+        if (fast.length() != (magnet ? 7677642L : 2593130L)) return false;
+        String key = "checked_" + name;
+        SharedPreferences prefs = app.getSharedPreferences("launch_sources", Context.MODE_PRIVATE);
+        String identity = orig.getPath() + "|" + orig.lastModified() + "|" + fast.getPath() + "|" + fast.lastModified();
+        if (identity.equals(prefs.getString(key, ""))) return true;
+        String old = magnet ? "e8204fbc4c24c913a35fb8dcd0bea7404da77424ede830f778ca1b918177a4c6"
                 : "589fb03b82c229f6f8416763d0505949077bfc25b9ddce87fab0718330f6c55e";
-        SharedPreferences cache = app.getSharedPreferences("launch_sources", Context.MODE_PRIVATE);
-        String identity = original.getPath() + "|" + original.lastModified() + "|" + expected;
-        if (!identity.equals(cache.getString(origin, ""))) {
-            MessageDigest sha = MessageDigest.getInstance("SHA-256");
-            try (FileInputStream in = new FileInputStream(original)) {
-                byte[] chunk = new byte[65536];
-                int n;
-                while ((n = in.read(chunk)) != -1) sha.update(chunk, 0, n);
-            }
-            StringBuilder id = new StringBuilder();
-            for (byte b : sha.digest()) id.append(String.format(Locale.ROOT, "%02x", b & 255));
-            if (!expected.contentEquals(id)) return false;
-            cache.edit().putString(origin, identity).apply();
-        }
-        String asset = magnet ? "launch/magnetism_v1_inner.mp4" : "launch/resonance_v2_inner.mp4";
-        try (AssetFileDescriptor fd = app.getAssets().openFd(asset)) {
-            player.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), fd.getLength());
-        }
+        String updated = magnet ? "1faae3fb15938dd0be6b717cb00360bcd845c03ddb7582092beb272f521114e5"
+                : "2abaa0932302f32d8e969225cffdfc0c6ef6b21dff510cc324d033c4ea9da1ae";
+        if (!old.equals(digest(orig)) || !updated.equals(digest(fast))) return false;
+        prefs.edit().putString(key, identity).apply();
         return true;
+    }
+
+    static boolean open(Context app, MediaPlayer player, String origin, File original) throws Exception {
+        String name = legacy(origin, original);
+        if (name == null) return false;
+        File fast = cut(original);
+        if (!verified(app, name, original, fast)) return false;
+        player.setDataSource(fast.getAbsolutePath());
+        return true;
+    }
+
+    // Run from the app's library worker. Keep the saved original, including
+    // user crops, stills, history and favorites. Retry offline misses next time.
+    static synchronized void refresh(Context app) {
+        if (!Net.online(app)) return;
+        for (Lib.Item it : Lib.all(app)) {
+            if (!it.kept || !supports(it)) continue;
+            File src = Lib.source(app, it, it.inner);
+            String name = legacy(it.origin, src);
+            if (name == null) continue;
+            File target = cut(src);
+            File tmp = new File(app.getCacheDir(), name + ".fast.part");
+            try {
+                if (verified(app, name, src, target)) continue;
+                Catalog.download(Collection.BASE + name + "_fast_inner.mp4", tmp, null);
+                if (verified(app, name, src, tmp) && tmp.renameTo(target))
+                    Store.prefs(app).edit().putLong(READY + it.id, System.currentTimeMillis()).apply();
+            } catch (Exception ignored) {
+                Store.log(app, L.t("коллекция: ") + name);
+            } finally { tmp.delete(); }
+        }
     }
 
     static long earliest(long now, long hinge, long hidden, long surface) {
@@ -73,23 +117,22 @@ final class PairLaunch {
     // GL records swaps. Main thread reads a summary once per transition.
     static final class Sample {
         final long visibleAt, signal, preparedMs, start;
-        final boolean original, alternate, warm;
+        final boolean original, warm;
         final int gain, motionIndex;
-        final boolean magnet;
+        final String title;
         volatile long first, second, last, motion;
         volatile int count;
         Sample(long visibleAt, long signal, long preparedMs, boolean original,
-               boolean alternate, boolean warm, int gain, String origin, long length) {
-            magnet = "col:magnetism_v1".equals(origin);
-            // Approximate onset: first index with mean absolute RGB change >0.35
-            // at 282x313 in the measured cut. No GL readback on the hot path.
-            motionIndex = alternate ? (magnet ? 3 : 1)
-                    : length == (magnet ? 7007205L : 2071434L) ? (magnet ? 12 : 4) : -1;
+               boolean warm, int gain, String title, long length) {
+            this.title = title;
+            // Measured frame indices only for known encodes. Other clips report
+            // actual first/second swap timing without guessing their motion.
+            motionIndex = length == 7677642L ? 3 : length == 2593130L ? 1 :
+                    length == 7007205L ? 12 : length == 2071434L ? 4 : -1;
             this.visibleAt = visibleAt;
             this.signal = signal;
             this.preparedMs = preparedMs;
             this.original = original;
-            this.alternate = alternate;
             this.warm = warm;
             this.gain = gain;
             start = SystemClock.elapsedRealtime();
@@ -106,9 +149,9 @@ final class PairLaunch {
             int n = count;
             String fps = last > first ? String.valueOf(Math.round((n-1)*1000f/(last-first))) : "—";
             String mode = original ? (ru ? "Исходный" : "Original") :
-                    (alternate ? (ru ? "Быстрый старт" : "Fast start") : (ru ? "Исходное видео + тайминг" : "Original clip + timing"));
+                    (ru ? "Быстрый старт" : "Fast start");
             String unit = ru ? " мс" : " ms";
-            return (magnet ? (ru ? "Магнетизм" : "Magnetism") : (ru ? "Резонанс" : "Resonance"))
+            return title
                     + " · " + mode + (warm ? (ru ? " · готов заранее" : " · ready") : "")
                     + (ru ? "\nСигнал → показ " : "\nSignal → visible ") + Math.max(0, visibleAt-signal) + unit
                     + (ru ? " · подготовка " : " · prepare ") + preparedMs + unit
@@ -116,7 +159,7 @@ final class PairLaunch {
                     + (ru ? " · компенсация до " : " · catch-up up to ") + gain + unit
                     + (ru ? "\nПоказ → кадры 1 и 2 " : "\nVisible → frames 1 and 2 ")
                     + (first == 0 ? "—" : first-visibleAt) + " / " + (second == 0 ? "—" : second-visibleAt) + unit
-                    + (ru ? "\nДо движения ≈ " : "\nMotion ≈ ") + (motion == 0 ? "—" : motion-visibleAt) + unit
+                    + (motion == 0 ? "" : (ru ? "\nДо движения ≈ " : "\nMotion ≈ ") + (motion-visibleAt) + unit)
                     + "\n" + fps + (ru ? " к/с · пропущено " : " fps · dropped ") + (dropped >= 0 ? dropped : "—");
         }
     }

@@ -4,7 +4,7 @@ from pathlib import Path
 src,dst=map(Path,sys.argv[1:3])
 dst.mkdir(parents=True,exist_ok=True)
 name=sys.argv[3]
-assert name in ('resonance_v2','magnetism_v1')
+assert name in ('resonance_v2','magnetism_v1','morphogenesis_v1')
 def target(role):
     return dst/(name+'_'+role)
 def run(*args):
@@ -17,7 +17,7 @@ def export(inputs,vf,role,n):
     run(*inputs,'-filter_complex_threads','4','-filter_complex',vf+filt,
         '-map','[v]','-frames:v',str(n),'-r','60','-fps_mode','cfr','-an','-c:v','libx264','-preset','fast',
         '-threads','6','-crf','17' if role!='phone' else '18','-maxrate','35M','-bufsize','52M',
-        '-g','120', *(['-bf','0','-x264-params','rc-lookahead=40'] if '--quick-inner' in sys.argv else []),'-pix_fmt','yuv420p','-colorspace','bt709','-color_primaries','bt709',
+        '-g','120', *(['-bf','0','-x264-params','rc-lookahead=40'] if '--quick-inner' in sys.argv or name=='morphogenesis_v1' else []),'-pix_fmt','yuv420p','-colorspace','bt709','-color_primaries','bt709',
         '-color_trc','bt709','-movflags','+faststart',path)
     print(path.name,path.stat().st_size,flush=True)
 if '--quick-inner' in sys.argv:

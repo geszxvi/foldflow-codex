@@ -99,15 +99,15 @@ public class DiagActivity extends Activity {
         boolean ru = L.russian();
         LinearLayout row = new LinearLayout(this);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        row.addView(Glass.text(this, ru ? "Исходный запуск 12.8.7" : "Original 12.8.7 start",
+        row.addView(Glass.text(this, ru ? "Исходный запуск" : "Original start",
                 15, Glass.WHITE, true), new LinearLayout.LayoutParams(0, -2, 1f));
         Glass.Toggle original = new Glass.Toggle(this, p.getBoolean(PairLaunch.ORIGINAL, false));
         original.setListener(on -> p.edit().putBoolean(PairLaunch.ORIGINAL, on).apply());
         row.addView(original);
         launch.addView(row);
         TextView hint = Glass.text(this, ru
-                ? "«Магнетизм» и «Резонанс» на внутреннем экране. Выключено — быстрый старт. Включено — сохранённый ролик с обычным запуском. Для сравнения раскройте телефон с рабочего стола и вернитесь сюда."
-                : "Magnetism and Resonance on the inner screen. Off uses fast start. On plays the original saved clip with standard timing. Unfold from the home screen and return here to compare.",
+                ? "Включите для сравнения без предварительной подготовки и ускорения при раскрытии. Действует на все видеопары коллекции."
+                : "Enable to compare without preloading or catch-up on unfold. Applies to all video pairs in the collection.",
                 12, Glass.TEXT_2, false);
         hint.setPadding(0, Glass.dp(this, 6), 0, Glass.dp(this, 10));
         launch.addView(hint);

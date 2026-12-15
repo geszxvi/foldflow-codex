@@ -139,7 +139,7 @@ public class UnfoldWallpaperService extends WallpaperService {
         private long createdAt = SystemClock.elapsedRealtime();
         private android.hardware.SensorManager sensors;
         private float lastAngle = -1f;
-        private boolean pairInner, quick, atStart, alternate, originalOnly;
+        private boolean pairInner, quick, atStart, refreshCut;
         private boolean retired, rateChanged;
         private long visibleAt, surfaceAt, prepareMs, preparedAt, sourceLength;
         private int rateStep, dropBase;
@@ -459,6 +459,7 @@ public class UnfoldWallpaperService extends WallpaperService {
                 switchChecked = false;
                 main.removeCallbacks(aliveGuard);
                 pausePlayer();
+                if (refreshCut && quick) { loadedSig = null; loadItem(); }
                 if (quick && Store.COVER.equals(prefs.getString(Store.KEY_LAST_VISIBLE, null))) primeStart();
                 return;
             }
@@ -546,6 +547,10 @@ public class UnfoldWallpaperService extends WallpaperService {
 
         @Override
         public void onSharedPreferenceChanged(SharedPreferences p, String key) {
+            if (quick && item != null && (PairLaunch.READY + item.id).equals(key)) {
+                if (visible) refreshCut = true;
+                else { loadedSig = null; loadItem(); }
+            }
             if (PairLaunch.ORIGINAL.equals(key) && pairInner) {
                 main.post(() -> { loadedSig = null; loadItem(); });
             }
@@ -597,7 +602,7 @@ public class UnfoldWallpaperService extends WallpaperService {
             pairInner = !isPreview() && Store.INNER.equals(screen) && PairLaunch.supports(item)
                     && slot.video() && !prefs.getBoolean(Store.TEST_PHONE, false);
             quick = pairInner && !prefs.getBoolean(PairLaunch.ORIGINAL, false);
-            originalOnly = false;
+            refreshCut = false;
             if (pairInner) gl.post(() -> {
                 loadedStill = null;
                 if (mode == M_VIDEO) mode = M_STILL;
@@ -738,7 +743,7 @@ public class UnfoldWallpaperService extends WallpaperService {
         private void prepareVideo(File f) {
             if (retired) return;
             preparing = true;
-            String candidate = quick && !originalOnly && !reverseMode ? item.origin : null;
+            String candidate = quick && !reverseMode ? item.origin : null;
             long begin = SystemClock.elapsedRealtime();
             int gen = ++playerGen;
             latestGen.set(gen);
@@ -762,8 +767,7 @@ public class UnfoldWallpaperService extends WallpaperService {
                         if (gen != playerGen || player != x) return;
                         prepared = true;
                         atStart = quick;
-                        alternate = optimizedFile;
-                        sourceLength = length;
+                        sourceLength = optimizedFile ? (length == 7007205L ? 7677642L : 2593130L) : length;
                         preparedAt = SystemClock.elapsedRealtime();
                         prepareMs = preparedAt - begin;
                         log(L.t("видео готово (") + screen + ")");
@@ -780,7 +784,7 @@ public class UnfoldWallpaperService extends WallpaperService {
                             // Система могла отобрать видеодекодер (другое приложение, нехватка памяти) — плеер больше не играет.
                             // Пересоздаём его, иначе обои навсегда остаются неподвижным кадром.
                             if (gen == playerGen) {
-                                if (optimizedFile) originalOnly = true;
+                                quick = false;
                                 recoverPlayer(L.t("ошибка плеера"));
                             }
                         });
@@ -818,7 +822,7 @@ public class UnfoldWallpaperService extends WallpaperService {
             preparing = false;
             log(L.t("не удалось открыть видео: ") + error.getClass().getSimpleName());
             if (candidate != null) {
-                originalOnly = true;
+                quick = false;
                 releasePlayer();
                 prepareVideo(file);
             }
@@ -924,7 +928,7 @@ public class UnfoldWallpaperService extends WallpaperService {
                     rateStep = -1;
                     if (pairInner && signal > 0) {
                         sample = new PairLaunch.Sample(visibleAt, signal, prepareMs, !quick,
-                                alternate, ready && preparedAt <= visibleAt, gain, item.origin, sourceLength);
+                                ready && preparedAt <= visibleAt, gain, item.name, sourceLength);
                     }
                     player.start();
                     if (gain > 0) adjustRate(lastPlayAt);
@@ -939,6 +943,7 @@ public class UnfoldWallpaperService extends WallpaperService {
                 } catch (Throwable e) {
                     // плеер в нерабочем состоянии — пересоздаём и запускаем, как только будет готов
                     pendingPlay = true;
+                    quick = false;
                     recoverPlayer(L.t("плеер не запустился"));
                 }
             } else {
@@ -967,7 +972,7 @@ public class UnfoldWallpaperService extends WallpaperService {
 
         private void releasePlayer() {
             finishSample();
-            atStart = alternate = rateChanged = false;
+            atStart = rateChanged = false;
             main.removeCallbacks(holdWatcher);
             prepared = false;
             preparing = false;

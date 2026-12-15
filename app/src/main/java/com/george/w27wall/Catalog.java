@@ -52,15 +52,6 @@ final class Catalog {
 
     /** Скачать файл; возвращает тип содержимого (Content-Type). */
     static String download(String url, File out, Updater.Progress p) throws Exception {
-        if (url.startsWith("asset://foldflow_beta/")) {
-            String asset = url.substring("asset://".length());
-            try (InputStream in = W27App.ctx().getAssets().open(asset); OutputStream os = new FileOutputStream(out)) {
-                byte[] buffer = new byte[65536]; int n;
-                while ((n = in.read(buffer)) != -1) os.write(buffer, 0, n);
-            }
-            if (p != null) p.on(100);
-            return asset.endsWith(".mp4") ? "video/mp4" : "image/jpeg";
-        }
         HttpURLConnection con = open(url);
         try (InputStream in = con.getInputStream(); OutputStream os = new FileOutputStream(out)) {
             long total = con.getContentLengthLong(), done = 0;

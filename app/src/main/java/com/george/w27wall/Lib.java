@@ -156,6 +156,14 @@ final class Lib {
                 it.kept = o.optBoolean("kept", true);
                 it.origin = o.optString("origin", "");
                 it.scene = o.optString("scene", "");
+                // The old waves and the newer loop once shared an ID. Keep both
+                // addressable without changing any saved file or active library ID.
+                if (("col:resonance_1".equals(it.origin) || "col:resonance_1:phone2".equals(it.origin))
+                        && it.inner != null && it.inner.src != null && source(c, it, it.inner).length() == 6611187L) {
+                    it.origin = it.origin.replace("resonance_1", "resonance_waves_v1");
+                    if (it.name.matches("Fold Flow( 2)? · (Резонанс|Resonance)"))
+                        it.name += it.name.endsWith("Resonance") ? " · Waves" : " · Волны";
+                }
                 out.add(it);
             }
         } catch (Throwable ignored) { }

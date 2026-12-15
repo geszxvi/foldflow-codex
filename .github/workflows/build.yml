@@ -21,16 +21,11 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Verify the packaged 60 FPS videos and both display holds
+      - name: Keep wallpapers in the network collection
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
-          python -m pip install numpy==2.2.6
-          python tools/final/checkMotion.py app/src/main/assets/foldflow_beta alloy_3 aurora_3 origami_3 resonance_1
-          python tools/pairs/checkLaunch.py app/src/main/assets/launch
+          test ! -d app/src/main/assets/foldflow_beta
+          test ! -d app/src/main/assets/launch
+          test -z "$(find app/src/main -iname '*.mp4' -print -quit)"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.14.3

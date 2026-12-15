@@ -620,7 +620,7 @@ abstract class LibraryPart extends DiscoverPart {
         if (same == null) {
             String nm = "Fold Flow 2 · " + p.name;
             for (Lib.Item x : Lib.all(this)) if (x.kept && "collection".equals(x.tag) && (nm.equals(x.name) || ("Fold Flow · " + p.name).equals(x.name))) { older = x; break; }
-            if (older != null && !p.cover.startsWith("asset://foldflow_beta/") && !Net.online(this)) { same = older; older = null; }   // без сети — открыть, что есть
+            if (older != null && !Net.online(this)) { same = older; older = null; }   // без сети — открыть, что есть
         }
         if (same != null) {                              // эта пара уже в «Моих обоях» — открыть её, а не качать заново
             Intent x = new Intent(this, ApplyActivity.class);
@@ -628,7 +628,7 @@ abstract class LibraryPart extends DiscoverPart {
             startActivityForResult(x, REQ_APPLY_ITEM);
             return;
         }
-        if (!p.cover.startsWith("asset://foldflow_beta/") && !Net.online(this)) { android.widget.Toast.makeText(this, Net.offlineText(), android.widget.Toast.LENGTH_LONG).show(); return; }
+        if (!Net.online(this)) { android.widget.Toast.makeText(this, Net.offlineText(), android.widget.Toast.LENGTH_LONG).show(); return; }
         String msg = Store.foldable(this) ? L.t("Пара для обоих экранов, пара секунд…") : L.t("Пара секунд…");
         android.app.Dialog wait = Glass.sheet(this, L.t("Загружаем «") + p.name + "»", msg, new String[]{}, null);
         TextView[] line = {null};

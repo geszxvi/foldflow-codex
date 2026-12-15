@@ -99,38 +99,12 @@ final class Collection {
                 out.add(p);
             }
         } catch (Throwable ignored) { }
-        addBetaPairs(out, !L.t("Затмение").equals("Затмение"));
         pin(out);
         return out;
     }
 
-    // Only the beta package contains these generated videos. Production collection stays remote and unchanged.
-    private static void addBetaPairs(List<Pair> out, boolean en) {
-        String[][] defs = {
-            {"alloy_3", "Сплав", "Alloy"},
-            {"aurora_3", "Аврора", "Aurora"},
-            {"origami_3", "Оригами", "Origami"},
-            {"resonance_1", "Резонанс", "Resonance"}
-        };
-        for (String[] d : defs) {
-            boolean exists = false;
-            for (Pair old : out) if (d[0].equals(old.id)) { exists = true; break; }
-            if (exists) continue;
-            Pair p = new Pair();
-            p.id = d[0]; p.name = en ? d[2] : d[1];
-            NAMES.put(d[1], d[2]); NAMES.put(d[2], d[1]); EN.put(d[2], Boolean.TRUE);
-            String base = "asset://foldflow_beta/" + p.id;
-            p.thumb = base + "_thumb.jpg";
-            p.cover = base + "_cover.mp4";
-            p.inner = base + "_inner.mp4";
-            p.phone = base + "_phone.mp4";
-            p.phoneThumb = base + "_phone.jpg";
-            out.add(p);
-        }
-    }
-
     /** Лучшие пары — всегда первыми, в этом порядке (по началу id, чтобы новые версии тех же обоев тоже вставали вперёд). */
-    private static final String[] TOP = {"metal_", "flower_", "orbits_"};
+    private static final String[] TOP = {"morphogenesis_", "metal_", "flower_", "orbits_"};
 
     private static void pin(List<Pair> list) {
         List<Pair> top = new ArrayList<>();

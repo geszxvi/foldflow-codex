@@ -58,6 +58,7 @@ public class SettingsActivity extends SettingsPart {
         }
         Bg.run(() -> {                                   // повторы в «Моих обоях» склеиваются при каждом запуске
             if (Lib.dedupe(getApplicationContext()) > 0) runOnUiThread(() -> { if (!isFinishing()) build(); });
+            PairLaunch.refresh(getApplicationContext());
         });
         if (!prefs.getBoolean("thumbs_gone", false)) {   // обложки опыта с Android 16 больше не нужны
             UnfoldWallpaperService.decoder().execute(() -> EditorThumb.cleanup(getApplicationContext()));
