@@ -39,8 +39,6 @@ abstract class SettingsPart extends LibraryPart {
     void buildSettings(LinearLayout col) {
         if ("animation".equals(sub)) { buildAnimationPage(col); return; }
         if ("effects".equals(sub)) { buildEffectsPage(col); return; }
-        if ("rotation".equals(sub)){buildRotationPage(col);return;}
-        if ("storage".equals(sub)){buildStoragePage(col);return;}
         if ("system".equals(sub)) { buildSystemPage(col); return; }
 
         TextView v = Glass.text(this, L.t("Версия ") + Updater.installedName(this), 14, Glass.TEXT_2, false);
@@ -60,11 +58,6 @@ abstract class SettingsPart extends LibraryPart {
         main.addView(settingsRow(R.drawable.ic_play, L.t("Анимация"), animationSummary(), () -> openSub("animation")));
         main.addView(Glass.divider(this));
         main.addView(settingsRow(R.drawable.ic_sparkle, L.t("Эффекты"), effectsSummary(), () -> openSub("effects")));
-        main.addView(Glass.divider(this));
-        main.addView(settingsRow(R.drawable.ic_clock,L.t("Смена обоев"),
-                prefs.getBoolean(Store.SYS_ROTATE,false)?L.t("По расписанию"):L.t("Вручную"),()->openSub("rotation")));
-        main.addView(Glass.divider(this));
-        main.addView(settingsRow(R.drawable.ic_download,L.t("Хранилище"),L.t("Обои и кэш миниатюр"),()->openSub("storage")));
         main.addView(Glass.divider(this));
         main.addView(settingsRow(R.drawable.ic_screens, L.t("Система"), systemSummary(), () -> openSub("system")));
         col.addView(main, lp(20));
@@ -203,6 +196,7 @@ abstract class SettingsPart extends LibraryPart {
 
     String systemSummary() {
         java.util.List<String> on = new java.util.ArrayList<>();
+        if (prefs.getBoolean(Store.SYS_ROTATE, false)) on.add(L.t("смена по расписанию"));
         if (prefs.getBoolean(Store.SYS_COLORS, true)) on.add(L.t("цвета под обои"));
         if (prefs.getBoolean(Store.SYS_SAVER, false)) on.add(L.t("экономия заряда"));
         if (on.isEmpty()) return L.t("Кнопка в шторке, цвета, экономия заряда");
@@ -228,13 +222,6 @@ abstract class SettingsPart extends LibraryPart {
 
     String effectFocus;
     void buildAnimationPage(LinearLayout col) {
-        Lib.Item current=Lib.get(this,prefs.getString(Store.activeKey(here),null));
-        String state=animationSummary();
-        String paused=Store.savingReason(this,prefs);
-        if(paused!=null)state+="\n"+L.t("Анимация на паузе · ")+paused;
-        if(current!=null&&"collection".equals(current.tag)&&Store.foldable(this))
-            state+="\n"+L.t("У пары из коллекции своё закрытие. Обратный режим к ней не применяется.");
-        col.addView(Glass.text(this,state,14,Glass.TEXT_2,false),lp(12));
         TextView play = Glass.pill(this, L.t("Проиграть анимацию"), true);
         play.setOnClickListener(v -> {
             // обои сами проиграют анимацию, как только снова станут видны — сворачиваем приложение на рабочий стол
@@ -311,7 +298,6 @@ abstract class SettingsPart extends LibraryPart {
         int side = col.getPaddingLeft();
         // высота экрана без заголовка (~74dp), подписи под макетом (~30dp) и нижней панели (отступ страницы)
         int avail = dm.heightPixels - col.getPaddingTop() - insetBottom - dp(110) - dp(74) - dp(30);   // 110 — плавающая панель
-        if(Store.foldable(this))avail=Math.max(dp(180),avail-(separate?dp(100):dp(50)));
         int ph;
         if (wide) ph = Math.min(Math.round(avail * 0.8f), Math.round((dm.widthPixels - 2 * side - dp(28)) * 0.48f / aspect));
         else ph = Math.min(Math.round(avail * 0.4f), Math.round((dm.widthPixels - 2 * side) / aspect));
@@ -332,7 +318,7 @@ abstract class SettingsPart extends LibraryPart {
         if (actSlot != null) {
             Bg.run(() -> {
                 Bitmap b = Lib.preview(this, act, actSlot, focus, 1400);
-                if (b != null) runOnUiThread(() -> fxEach(p -> p.setWallpaper(b)));
+                if (b != null) runOnUiThread(() -> { if(fxPreviews.contains(preview)) preview.setWallpaper(b); });
             });
         }
         LinearLayout pv = new LinearLayout(this);
@@ -349,30 +335,10 @@ abstract class SettingsPart extends LibraryPart {
                     : r ? L.t("Коснитесь макета")
                     : p ? L.t("Наклоните телефон")
                     : L.t("Так обои выглядят на рабочем столе"));
+            if(separate)hint.setText(Store.title(focus)+" · "+hint.getText());
         };
         updHint.run();
         pv.addView(hint);
-        if(Store.foldable(this)){
-            LinearLayout split=new LinearLayout(this);
-            split.setGravity(Gravity.CENTER_VERTICAL);
-            TextView desc=Glass.text(this,L.t("Разные эффекты на экранах"),13,Glass.TEXT_2,false);
-            desc.setPadding(0,0,dp(8),0);
-            split.addView(desc);
-            Glass.Toggle toggle=new Glass.Toggle(this,separate);
-            toggle.setListener(on->{FxPrefs.setSplit(prefs,on);effectFocus=null;pv.post(this::build);});
-            split.addView(toggle);
-            pv.addView(split,0);
-        }
-        if (separate) {
-            LinearLayout pick=new LinearLayout(this);
-            pick.setGravity(Gravity.CENTER);
-            for(String role:new String[]{Store.COVER,Store.INNER}){
-                TextView chip=Filters.chip(this,Store.title(role));Filters.setOn(this,chip,role.equals(focus));
-                chip.setOnClickListener(v->{effectFocus=role;build();});
-                pick.addView(chip);
-            }
-            pv.addView(pick,0);
-        }
         fxBig = pv;
         java.util.List<Fx> fx = new java.util.ArrayList<>();
 
@@ -481,11 +447,29 @@ abstract class SettingsPart extends LibraryPart {
                 L.t("Плывут поверх обоев и мерцают · немного расходуют заряд"),
                 Store.FX_SPARKLES, null, on -> { fxEach(p -> p.setSparklesEnabled(on)); if (on) sparksPausedHint(true); }, sp));
 
+        if(Store.foldable(this)){
+            LinearLayout pick=new LinearLayout(this);
+            pick.setGravity(Gravity.CENTER);
+            for(String role:new String[]{Store.COVER,Store.INNER}){
+                String label=Store.COVER.equals(role)?L.t("Внешний"):L.t("Внутренний");
+                TextView chip=Filters.chip(this,label);
+                Filters.setOn(this,chip,role.equals(focus));
+                chip.setGravity(Gravity.CENTER);
+                chip.setOnClickListener(v->{effectFocus=role;build();});
+                LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,-2,1);
+                if(pick.getChildCount()>0)cp.leftMargin=dp(6);
+                pick.addView(chip,cp);
+            }
+            fx.add(new Fx("split",R.drawable.ic_screens,L.t("Экраны"),L.t("Разные эффекты на экранах"),
+                    L.t("Настраивайте внешний и внутренний экраны отдельно."),FxPrefs.SPLIT,null,
+                    on->{FxPrefs.setSplit(prefs,on);effectFocus=null;prefs.edit().putString("fx_tab","split").apply();pv.post(this::build);},pick));
+        }
+
         // ---- раскладка ----
-        String cur = prefs.getString("fx_tab", "ripple");
+        String cur = prefs.getString("fx_tab", "touch");
         boolean known = cur.isEmpty();
         for (Fx f : fx) if (f.id.equals(cur)) known = true;
-        if (!known) cur = "ripple";
+        if (!known) cur = "touch";
         LinearLayout body = new LinearLayout(this);
         if (wide) {
             // Внутренний экран: макет слева по центру, справа — список эффектов; выбранный раскрыт
@@ -515,7 +499,7 @@ abstract class SettingsPart extends LibraryPart {
             body.addOnLayoutChangeListener((v, l0, t0, r0, b0, ol, ot, or, ob) -> body.post(() -> {
                 // по центру видимой части — без полосы под плавающей панелью
                 int pad = Math.max(0, (body.getHeight() - insetBottom - dp(96) - pv.getHeight()) / 2);
-                if (left.getPaddingTop() != pad) { left.setPadding(0, pad, 0, 0); return; }   // после сдвига придёт ещё раз
+                if (left.getPaddingTop() != pad) left.setPadding(0,pad,0,0);   // после сдвига придёт ещё раз
                 int[] pl = new int[2], sl = new int[2], vl = new int[2];
                 page.getLocationInWindow(pl);
                 slot.getLocationInWindow(sl);
@@ -645,11 +629,17 @@ abstract class SettingsPart extends LibraryPart {
         return d;
     }
 
-    /** Внешний экран: пять значков одинаковой ширины; под ними — панель выбранного эффекта. */
+    /** На узком экране подписи прокручиваются вместе со значками. */
     View fxTabs(java.util.List<Fx> fx, String cur, SmoothBox box) {
         LinearLayout bar = new LinearLayout(this);
         bar.setPadding(dp(5), dp(5), dp(5), dp(5));
-        bar.setBackground(Glass.chrome(this, dp(24), false));
+        android.widget.HorizontalScrollView strip=new android.widget.HorizontalScrollView(this);
+        strip.setFillViewport(true);
+        strip.setHorizontalScrollBarEnabled(false);
+        strip.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        strip.setBackground(Glass.chrome(this,dp(24),false));
+        Glass.roundClip(strip,dp(24));
+        strip.addView(bar,new FrameLayout.LayoutParams(-2,-2));
         int n = fx.size();
         FrameLayout[] cells = new FrameLayout[n];
         ImageView[] icons = new ImageView[n];
@@ -697,8 +687,11 @@ abstract class SettingsPart extends LibraryPart {
                 prefs.edit().putString("fx_tab", sel[0]).apply();
                 paint[0].run();
                 box.swap(close ? null : panels[idx]);
+                strip.smoothScrollTo(Math.max(0,cell.getLeft()-(strip.getWidth()-cell.getWidth())/2),0);
             });
-            LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(0, -2, 1f);
+            int minimum=Math.max(dp(54),(int)Math.ceil(lb.getPaint().measureText(f.tab))+dp(10));
+            LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(minimum,-2,1f);
+            if(f.id.equals(cur))strip.post(()->strip.scrollTo(Math.max(0,cell.getLeft()-(strip.getWidth()-cell.getWidth())/2),0));
             if (i > 0) cl.leftMargin = dp(3);
             bar.addView(cell, cl);
         }
@@ -706,7 +699,7 @@ abstract class SettingsPart extends LibraryPart {
         fxDotsPaint = paint[0];
         for (int i = 0; i < n; i++) if (fx.get(i).id.equals(cur)) { box.addView(panels[i], new FrameLayout.LayoutParams(-1, -2)); }
         box.setOpen(box.getChildCount() > 0, false);
-        return bar;
+        return strip;
     }
 
     /** Панель эффекта для внешнего экрана: заголовок, строка описания, переключатель, параметры. */
@@ -857,7 +850,7 @@ abstract class SettingsPart extends LibraryPart {
         if (tg == null) return;
         SmoothBox feb = eb;
         tg.setListener(on -> {
-            prefs.edit().putBoolean(f.key, on).apply();
+            if (!FxPrefs.SPLIT.equals(f.key)) prefs.edit().putBoolean(f.key, on).apply();
             if (feb != null) {
                 int grow = on ? fullH(feb.getChildAt(0)) - feb.getHeight() : 0;
                 feb.setOpen(on, true);
@@ -921,7 +914,8 @@ abstract class SettingsPart extends LibraryPart {
     }
     void buildStoragePage(LinearLayout col){
         LinearLayout card=Glass.card(this);
-        card.addView(storageLine());col.addView(card,lp(16));
+        card.addView(Glass.text(this,L.t("Хранилище"),16,Glass.WHITE,false));
+        card.addView(storageLine(),lp(10));col.addView(card,lp(12));
     }
     void buildSystemPage(LinearLayout col) {
         // Кнопка в шторке
@@ -935,7 +929,8 @@ abstract class SettingsPart extends LibraryPart {
         TextView add = Glass.pill(this, L.t("Добавить в шторку"), true);
         add.setOnClickListener(v -> addTile());
         tile.addView(add, lp(14));
-        col.addView(tile, lp(20));
+        buildRotationPage(col);
+        col.addView(tile, lp(14));
 
         col.addView(featureCard(L.t("Скрыть подборку дня"),L.t("В разделе «Мои обои»"),"sys_hide_daily",false,null,null),lp(12));
 
@@ -947,6 +942,7 @@ abstract class SettingsPart extends LibraryPart {
         col.addView(featureCard(L.t("Экономия заряда"),
                 L.t("В режиме энергосбережения или когда заряда меньше 20% обои не проигрывают анимацию и искры — сразу показывают финальный кадр."),
                 Store.SYS_SAVER, null, null), lp(12));
+        buildStoragePage(col);
     }
 
     void addTile() {

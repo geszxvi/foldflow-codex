@@ -5,7 +5,6 @@ import android.app.Dialog;
 import android.app.WallpaperInfo;
 import android.app.WallpaperManager;
 import android.content.ComponentName;
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
@@ -308,19 +307,56 @@ abstract class ScreensPart extends HostBase {
         return r;
     }
 
-    private void previewOpening(Lib.Item draft,boolean lock,boolean home,float[] adjustments){
-        String[] ids=new String[2];
-        int i=0;
-        for(String role:new String[]{Store.COVER,Store.INNER}){
-            String id=prefs.getString(Store.activeKey(role),null);
-            if(lock)id=prefs.getString(Store.lockKey(role),id);
-            if(draft!=null&&draft.slot(role)!=null)id=draft.id;
-            ids[i++]=id;
-        }
-        Intent intent=new Intent(this,PreviewActivity.class);
-        intent.putExtra("cover_id",ids[0]).putExtra("inner_id",ids[1]).putExtra("sequence",true)
-                .putExtra("icons",home).putExtra("clock",!home).putExtra("adjust",adjustments.clone());
-        startActivity(intent);
+    private Runnable dismissOpening;
+
+    void stopOpening(){
+        Runnable clear=dismissOpening;
+        dismissOpening=null;
+        if(clear!=null)clear.run();
+    }
+
+    private Lib.Item openingItem(String role,Lib.Item draft,boolean lock){
+        if(draft!=null&&draft.slot(role)!=null)return draft;
+        String id=prefs.getString(Store.activeKey(role),null);
+        if(lock)id=prefs.getString(Store.lockKey(role),id);
+        return Lib.get(this,id);
+    }
+
+    /** Keep the existing dialog, toolbar, draft and tone controls in place. */
+    private void previewOpening(FrameLayout root,View frame,LiveShot shot,String screen,
+                                Lib.Item draft,boolean lock,float[] adjustments,int bottom){
+        if(dismissOpening!=null){stopOpening();return;}
+        Lib.Item a=openingItem(Store.COVER,draft,lock),b=openingItem(Store.INNER,draft,lock);
+        if(a==null||a.cover==null||b==null||b.inner==null){shot.play();return;}
+        shot.stop();
+        FoldPlayer model=new FoldPlayer(this,a,b,null,null,null,adjustments.clone(),shot.homeUi()?2:1,shot);
+        model.originalRole=screen;
+        View stage=model.stage;
+        float scale=frame.getScaleX();
+        int top=frame.getTop();
+        int width=root.getWidth()-dp(32);
+        int height=Math.max(2,Math.min(root.getHeight()-top-bottom,Math.round(width/model.inner.aspect)));
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(width,height,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
+        lp.topMargin=top;
+        root.setClipChildren(false);
+        root.addView(stage,root.indexOfChild(frame)+1,lp);
+        stage.setPivotX(width*.5f);stage.setPivotY(0);
+        stage.setScaleX(scale);stage.setScaleY(scale);
+        stage.setOnClickListener(v->stopOpening());
+        dismissOpening=()->{
+            model.dispose();
+            stage.animate().cancel();frame.animate().cancel();
+            root.removeView(stage);
+            frame.setAlpha(1f);frame.setScaleX(scale);frame.setScaleY(scale);
+        };
+        model.onEnter=()->frame.animate().alpha(0).scaleX(.94f*scale).scaleY(.94f*scale)
+                .setDuration(300).setInterpolator(new android.view.animation.PathInterpolator(.2f,0,0,1)).start();
+        model.onError=()->{stopOpening();shot.play();};
+        model.onEnd=()->{
+            frame.animate().alpha(1).scaleX(scale).scaleY(scale).setDuration(300).start();
+            stage.animate().alpha(0).setDuration(300).withEndAction(this::stopOpening).start();
+        };
+        model.play(false,true);
     }
     java.util.List<Runnable> fxPaints;
 
@@ -435,6 +471,7 @@ abstract class ScreensPart extends HostBase {
         use.setVisibility(View.GONE);
         boolean[] lockView = {mockLock && prefs.contains(Store.lockKey(screen))};
         Runnable bind = () -> {
+            stopOpening();
             String lockId = prefs.getString(Store.lockKey(screen), null);
             Lib.Item it = Lib.get(this, lockView[0] && lockId != null ? lockId : prefs.getString(Store.activeKey(screen), null));
             if(trial[0]!=null)it=trial[0];
@@ -643,6 +680,7 @@ abstract class ScreensPart extends HostBase {
             b.setOnTouchListener((vv, ev) -> {
                 switch (ev.getActionMasked()) {
                     case android.view.MotionEvent.ACTION_DOWN:
+                        if(icon!=R.drawable.ic_fold)stopOpening();
                         toolPress(vv, true);
                         vv.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
                         break;
@@ -685,7 +723,7 @@ abstract class ScreensPart extends HostBase {
 
         play.setOnClickListener(v -> shot.play());
         if(unfold!=null)unfold.setOnClickListener(v->{
-            shot.stop();previewOpening(trial[0],lockView[0],shot.homeUi(),values);
+            previewOpening(root,frame,shot,screen,trial[0],lockView[0],values,barH);
         });
         icons.setOnClickListener(v -> {
             boolean on = !prefs.getBoolean("mock_icons", false);
@@ -758,7 +796,7 @@ abstract class ScreensPart extends HostBase {
             trial[0]=picked;
             title.setText(picked.shown(this));title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             use.setVisibility(View.VISIBLE);
-            bind.run();shot.postDelayed(shot::play,250);
+            bind.run();shot.postDelayed(()->{if(d.isShowing()&&dismissOpening==null)shot.play();},250);
         };
         prev.setOnClickListener(v->browse.accept(-1));
         next.setOnClickListener(v->browse.accept(1));
@@ -768,9 +806,9 @@ abstract class ScreensPart extends HostBase {
             d.getWindow().setLayout(-1, -1);
             d.getWindow().setWindowAnimations(android.R.style.Animation_Dialog);
         }
-        d.setOnDismissListener(x -> refreshMock());
+        d.setOnDismissListener(x -> {stopOpening();shot.stop();refreshMock();});
         d.show();
-        shot.postDelayed(shot::play, 350);
+        shot.postDelayed(()->{if(d.isShowing()&&dismissOpening==null)shot.play();},350);
     }
     FrameLayout mockHolder;
 

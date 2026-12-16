@@ -192,6 +192,10 @@ final class Filters {
 
     /** Открыть окно; onApply вызывается после «Показать» (выбор уже сохранён). */
     static void show(Activity a, Set_ live, Runnable onApply) {
+        show(a, L.t("Фильтры"), live, onApply);
+    }
+
+    static void show(Activity a, String caption, Set_ live, Runnable onApply) {
         Set_ s = live.copy();
         Dialog d = new Dialog(a);
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
@@ -199,7 +203,7 @@ final class Filters {
 
         LinearLayout head = new LinearLayout(a);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(Glass.title(a, L.t("Фильтры"), 22), new LinearLayout.LayoutParams(0, -2, 1f));
+        head.addView(Glass.title(a, caption, 22), new LinearLayout.LayoutParams(0, -2, 1f));
         View close = Glass.circle(a, R.drawable.ic_close, 38);
         close.setOnClickListener(v -> d.dismiss());
         head.addView(close);
@@ -221,7 +225,7 @@ final class Filters {
         for (Group g : s.groups) {
             TextView t = Glass.text(a, g.title.toUpperCase(), 11, Glass.TEXT_2, false);
             t.setLetterSpacing(0.16f);
-            list.addView(t, lp(a, 18));
+            if (!g.title.isEmpty()) list.addView(t, lp(a, 18));
             if (g.hint != null) {
                 TextView h = Glass.text(a, g.hint, 11, Glass.TEXT_3, false);
                 list.addView(h, lp(a, 2));

@@ -69,6 +69,7 @@ public class SettingsActivity extends SettingsPart {
         if (savedInstanceState != null) {
             tab = savedInstanceState.getString("tab", tab);
             sub = savedInstanceState.getString("sub");
+            if ("rotation".equals(sub) || "storage".equals(sub)) sub = "system";
             allQuery=savedInstanceState.getString("allQuery","");allAnchor=savedInstanceState.getString("allAnchor","");
             sortByName=savedInstanceState.getBoolean("catalogSort");
             libQuery=savedInstanceState.getString("libQuery","");effectFocus=savedInstanceState.getString("effectFocus");
@@ -194,6 +195,7 @@ public class SettingsActivity extends SettingsPart {
 
     @Override
     protected void onPause() {
+        stopOpening();
         W27App.where = "";
         W27App.ev("приложение свёрнуто");
         super.onPause();
@@ -559,7 +561,7 @@ public class SettingsActivity extends SettingsPart {
         if ("settings".equals(which) && sub != null) {
             kicker.setText(L.t("НАСТРОЙКИ"));
             kicker.setVisibility(View.VISIBLE);
-            t = "animation".equals(sub) ? L.t("Анимация") : "effects".equals(sub) ? L.t("Эффекты") : "rotation".equals(sub)?L.t("Смена обоев"):"storage".equals(sub)?L.t("Хранилище"):L.t("Система");
+            t = "animation".equals(sub) ? L.t("Анимация") : "effects".equals(sub) ? L.t("Эффекты") : L.t("Система");
             View back = Glass.circle(this, R.drawable.ic_back, 48);
             back.setOnClickListener(v -> closeSub());
             LinearLayout.LayoutParams bl = (LinearLayout.LayoutParams) back.getLayoutParams();

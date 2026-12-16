@@ -35,6 +35,7 @@ abstract class LibraryPart extends DiscoverPart {
     static final String[] LIB_S_L = {L.t("Новые"), L.t("Недавно стояли"), L.t("По названию")};
     final java.util.Set<String> selected = new java.util.LinkedHashSet<>();
     boolean selecting;
+    private TextView resultCount;
 
     boolean matches(Lib.Item it, String f) {
         Lib.Slot a = it.any();
@@ -54,8 +55,6 @@ abstract class LibraryPart extends DiscoverPart {
     void buildLibrary(LinearLayout col, LinearLayout main, boolean inner) {
         boolean wide = main != col || libFill;
         List<Lib.Item> items = Lib.all(this);
-        int kept = 0;
-        for (Lib.Item x : items) if (x.kept) kept++;
         // Search, sort and filters belong to this list only.
         if(!Store.foldable(this)&&"pairs".equals(prefs.getString("lib_filter","all")))prefs.edit().putString("lib_filter","all").apply();
         String f = prefs.getString("lib_filter", "all"), so = prefs.getString("lib_sort", "new");
@@ -64,11 +63,10 @@ abstract class LibraryPart extends DiscoverPart {
         View find = Glass.circle(this, R.drawable.ic_search, 38);
         View sortB = Glass.circle(this, R.drawable.ic_sort, 38);
         sortB.setOnClickListener(v -> {
-            String cur = prefs.getString("lib_sort", "new");
-            String[] opts = new String[4];
-            for (int i = 0; i < 3; i++) opts[i] = (LIB_S_V[i].equals(cur) ? "✓  " : "") + LIB_S_L[i];
-            opts[3] = L.t("Отмена");
-            Glass.sheet(this, L.t("Сортировка"), null, opts, i -> { if (i < 3) setLibFilter("lib_sort", LIB_S_V[i]); });
+            Filters.Set_ sort = new Filters.Set_("lib_");
+            sort.add(new Filters.Group("sort", "", "new", LIB_S_L, LIB_S_V));
+            sort.load(this);
+            Filters.show(this, L.t("Сортировка"), sort, this::refreshLibrary);
         });
 
         // Поиск по названию
@@ -104,7 +102,7 @@ abstract class LibraryPart extends DiscoverPart {
             }
         });
         boolean folder=sub!=null&&sub.startsWith("folder:");
-        TextView count=Glass.text(this,folder?L.t("Папка"):kept+" "+plural(kept),14,Glass.TEXT_2,false);
+        TextView count=resultCount=Glass.text(this,"",14,Glass.TEXT_2,false);
         count.setSingleLine(true);count.setEllipsize(android.text.TextUtils.TruncateAt.END);
         bar.addView(count,new LinearLayout.LayoutParams(0,-2,1f));
         FrameLayout filter=Glass.circle(this,R.drawable.ic_sliders,42);
@@ -119,21 +117,24 @@ abstract class LibraryPart extends DiscoverPart {
                 if("pairs".equals(key)&&!Store.foldable(this))continue;
                 int n=0;for(Lib.Item it:items)if(matches(it,key))n++;
                 if(n==0&&!"all".equals(key)&&!key.equals(f))continue;
-                keys.add(key);labels.add((!folder&&key.equals(f)?"✓  ":"")+LIB_F_L[i]+"  ·  "+n);
+                keys.add(key);labels.add(LIB_F_L[i]);
             }
-            if(!folders().isEmpty()){keys.add("folders");labels.add(L.t("Папки")+"  ›");}
-            labels.add(L.t("Отмена"));
-            Glass.sheet(this,L.t("Фильтры"),null,labels.toArray(new String[0]),i->{
-                if(i>=keys.size())return;
-                String choice=keys.get(i);
-                if("folders".equals(choice)){
-                    String[] names=folders().toArray(new String[0]);
-                    new android.app.AlertDialog.Builder(this).setTitle(L.t("Папки")).setItems(names,(d,j)->openLibraryList("folder:"+names[j])).show();
-                }else{
-                    prefs.edit().putString("lib_filter",choice).apply();
-                    sub=choice;
-                    build();
-                }
+            Filters.Set_ filters=new Filters.Set_("lib_");
+            filters.add(new Filters.Group("filter",L.t("Тип обоев"),"all",
+                    labels.toArray(new String[0]),keys.toArray(new String[0])));
+            filters.val.put("filter",f);
+            List<String> names=new java.util.ArrayList<>(folders());
+            if(!names.isEmpty()||folder){
+                names.add(0,"");
+                String[] titles=names.toArray(new String[0]);
+                titles[0]=L.t("Все");
+                filters.add(new Filters.Group("folder",L.t("Папки"),"",titles,names.toArray(new String[0])));
+                filters.val.put("folder",folder?sub.substring(7):"");
+            }
+            Filters.show(this,filters,()->{
+                String name=filters.get("folder");
+                sub=name.isEmpty()?filters.get("filter"):"folder:"+name;
+                build();
             });
         });
         bar.addView(filter);
@@ -674,9 +675,14 @@ abstract class LibraryPart extends DiscoverPart {
             if(query.getVisibility()==View.VISIBLE){im.hideSoftInputFromWindow(query.getWindowToken(),0);query.setText("");query.setVisibility(View.GONE);}
             else{query.setVisibility(View.VISIBLE);query.requestFocus();im.showSoftInput(query,0);}
         });
-        sort.setOnClickListener(v->Glass.sheet(this,L.t("Сортировка"),null,new String[]{
-                (sortByName?"":"✓  ")+L.t("Новые"),(sortByName?"✓  ":"")+L.t("По названию"),L.t("Отмена")},
-                i->{if(i<2){sortByName=i==1;allAnchor="";render.run();}}));
+        sort.setOnClickListener(v->{
+            Filters.Set_ order=new Filters.Set_("collection_");
+            order.add(new Filters.Group("sort","","new",new String[]{L.t("Новые"),L.t("По названию")},new String[]{"new","name"}));
+            order.val.put("sort",sortByName?"name":"new");
+            Filters.show(this,L.t("Сортировка"),order,()->{
+                sortByName="name".equals(order.get("sort"));allAnchor="";render.run();
+            });
+        });
         if(!Collection.cached(this).isEmpty())render.run();
         else{
             empty.setText(L.t("Загружаем…"));
@@ -859,15 +865,6 @@ abstract class LibraryPart extends DiscoverPart {
     }
     boolean libInner;
 
-    /** Смена фильтра или сортировки — перерисовываем только сетку, остальное (подборка дня и т.д.) не трогаем. */
-    void setLibFilter(String key, String v) {
-        prefs.edit().putString(key, v).apply();
-        if (libGrid == null || !libGrid.isAttachedToWindow()) { build(); return; }
-        String f = prefs.getString("lib_filter", "all");
-        libGrid.removeAllViews();
-        fillGrid(Lib.all(this), f, prefs.getString("lib_sort", "new"));
-    }
-
     void fillGrid(List<Lib.Item> items, String f, String so) {
         LinearLayout col = libGrid;
         tileRefs.clear();
@@ -876,6 +873,7 @@ abstract class LibraryPart extends DiscoverPart {
         List<Lib.Item> shown = new java.util.ArrayList<>();
         String needle = libQuery.toLowerCase();
         for (Lib.Item x : items) if ((sub==null||!sub.startsWith("folder:")||x.folder.equals(sub.substring(7))) && matches(x, f) && (needle.isEmpty() || x.name.toLowerCase().contains(needle) || x.shown(this).toLowerCase().contains(needle))) shown.add(x);
+        if(resultCount!=null)resultCount.setText(shown.size()+" "+plural(shown.size()));
         if ("name".equals(so)) shown.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
         else if ("used".equals(so)) {
             List<String> h = Store.history(this);

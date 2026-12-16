@@ -962,6 +962,8 @@ final class L {
         m.put("Кнопка в шторке, цвета, экономия заряда", "Quick settings, colors and battery saver");
         m.put("Скрыть подборку дня", "Hide daily pick");
         m.put("В разделе «Мои обои»", "In My wallpapers");
+        m.put("Настраивайте внешний и внутренний экраны отдельно.", "Customize the cover and inner screens separately.");
+        m.put("Тип обоев", "Wallpaper type");
     }
 
     private L() { }
