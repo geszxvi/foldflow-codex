@@ -24,12 +24,12 @@ def clip(f,wh,n):
         assert diff.max()<2.5*np.median(neighbors) and diff.max()>.25
     return v
 for name in sys.argv[2:]:
-    ring=name in ('resonance_1','morphogenesis_v1','kinetic_v1','infinity_v1')
+    ring=name in ('resonance_1','morphogenesis_v1','kinetic_v1','infinity_v1','cascade_v1','domino_v1')
     old=not ring and not name.endswith(('_2','_3'))
     cover,inner,phone=(120,210,330) if ring else (145,181,325)
     c=clip(folder/(name+'_cover.mp4'),'1080x2520',None if old else cover)
     i=clip(folder/(name+'_inner.mp4'),'2256x2504',None if old else inner)
-    if name in ('morphogenesis_v1','kinetic_v1','infinity_v1'):
+    if name in ('morphogenesis_v1','kinetic_v1','infinity_v1','cascade_v1','domino_v1'):
         # The inner clip moves within 100ms, before the main expansion.
         assert np.abs(i[6].astype(float)-i[0]).mean()>.35
     if old: continue
@@ -44,9 +44,14 @@ for name in sys.argv[2:]:
     def wings(frame): return np.mean(np.concatenate((frame[:,:94],frame[:,-94:]),axis=1).max(axis=-1)>30)
     first,last=wings(i[0]),wings(i[-1])
     print('seam %.3f, wings %.2f -> %.2f'%(seam,first,last),flush=True)
-    # Only the droplet design requires empty wings in the joint pose.
+    # For full-bleed pairs, measure content on both sides of the actual cover.
+    if name in ('cascade_v1','domino_v1'):
+        for frame in (c[0],c[-1]):
+            for side in (frame[:,:32],frame[:,-32:]):
+                assert (side.max(axis=2)>20).mean()>.45
+        assert np.mean(c[-1][:52]) < 153
     assert last>.12
-    if name in ('aurora_3','origami_3'):
+    if name in ('aurora_3','origami_3','cascade_v1','domino_v1'):
         assert first>.12
     else:
         assert first<.02

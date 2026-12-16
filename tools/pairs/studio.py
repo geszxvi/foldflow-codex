@@ -26,6 +26,9 @@ def program(name):
         faces=np.arange(896*193,dtype='i4').reshape(896,193)[:,:192].reshape(-1,1)+np.array([[0,193,194,0,194,1]],'i4')
         vao=ctx.vertex_array(prog,[],ctx.buffer(faces))
         return prog,True,lambda:vao.render()
+    if name in ('cascade_v1','domino_v1'):
+        from surfaces import surface
+        return surface(ctx,name,source)
     if name in ('kinetic_v1','infinity_v1'):
         from solids import mesh
         return mesh(ctx,name,source)
@@ -40,6 +43,7 @@ def pose(name,role,i):
     if role=='cover':return travel(i/112),0.
     if role=='inner':return 1.,flow(i/201)
     # No still frame or gate switch anywhere in the portrait timeline.
+    if name in ('domino_v1','cascade_v1'):return travel(i/159),travel((i-78)/242)
     if name=='kinetic_v1':return travel(i/136),travel((i-95)/225)
     if name=='magnetism_v1':return travel(i/165),travel((i-58)/262)
     if name=='resonance_1':return travel(i/168),travel((i-73)/247)
@@ -47,7 +51,7 @@ def pose(name,role,i):
     return travel(i/146),travel((i-72)/248)
 def render(name):
     prog,ms,draw=program(name)
-    paired=name in ('kinetic_v1','infinity_v1')
+    paired=name in ('kinetic_v1','infinity_v1','cascade_v1','domino_v1')
     for role in (('cover','inner','phone') if paired else ('phone',)):
         w,h,n=(2256,2504,210) if role=='inner' else (1080,2520,120 if role=='cover' else 330)
         suffix=role if paired else 'continuous'
