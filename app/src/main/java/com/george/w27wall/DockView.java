@@ -71,6 +71,22 @@ final class DockView extends FrameLayout {
         iconViews = new ImageView[icons.length];
         for (int i = 0; i < icons.length; i++) {
             ImageView iv = new ImageView(c);
+            final int target=i;
+            iv.setContentDescription(labels[i]);
+            iv.setFocusable(true);iv.setSelected(i==initial);
+            iv.setAccessibilityDelegate(new View.AccessibilityDelegate(){
+                @Override public void onInitializeAccessibilityNodeInfo(View v,android.view.accessibility.AccessibilityNodeInfo info){
+                    super.onInitializeAccessibilityNodeInfo(v,info);
+                    info.setClassName("android.widget.Button");info.setClickable(true);
+                    info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
+                }
+                @Override public boolean performAccessibilityAction(View v,int action,android.os.Bundle b){
+                    if(action==android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK){
+                        select(target);if(listener!=null)listener.onSelect(target);return true;
+                    }
+                    return super.performAccessibilityAction(v,action,b);
+                }
+            });
             iv.setImageResource(icons[i]);
             iv.setAlpha(0.7f);
             addView(iv, new LayoutParams(Glass.dp(c, 24), Glass.dp(c, 24), Gravity.TOP | Gravity.START));
@@ -80,6 +96,8 @@ final class DockView extends FrameLayout {
         addView(orb, new LayoutParams(orbSize, orbSize, Gravity.TOP | Gravity.START));
         label = Glass.text(c, labels[initial], 16, Glass.WHITE, false);
         label.setSingleLine(true);
+        label.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        orb.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         addView(label, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START));
 
         active = initial;
@@ -117,6 +135,7 @@ final class DockView extends FrameLayout {
         removeCallbacks(collapse);
         removeCallbacks(reveal);
         active = index;
+        for(int i=0;i<iconViews.length;i++)iconViews[i].setSelected(i==index);
         orb.setIcon(icons[index]);
         fadeLabel(0f, 70, null);
         animateExpand(0f, 120);

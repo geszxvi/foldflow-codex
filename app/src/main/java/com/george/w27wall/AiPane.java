@@ -636,11 +636,28 @@ final class AiPane {
             iv.setBackground(soft(0xFF141416, dp(14)));
             Glass.roundClip(iv, dp(14));
             Thumbs.local(iv, "airecent:" + show.getPath(), () -> Thumbs.decode(show, w));
+            iv.setContentDescription(readMeta(d));
+            iv.setOnLongClickListener(v->{
+                if(busy)return true;
+                Glass.sheet(a,L.t("Недавние"),readMeta(d),new String[]{L.t("Удалить из недавних"),L.t("Отмена")},i->{
+                    if(i!=0||busy)return;
+                    if((resInner!=null&&d.equals(resInner.getParentFile()))||(resCover!=null&&d.equals(resCover.getParentFile()))){
+                        resInner=null;resCover=null;resSavedId=null;resPrompt="";lastError=null;
+                    }
+                    if(d.getAbsolutePath().equals(p.getString("ai_last_dir","")))
+                        p.edit().remove("ai_last_dir").remove("ai_last_prompt").remove("ai_last_saved").apply();
+                    Ai.deleteDir(d);shell.rebuild();
+                });return true;
+            });
             iv.setOnClickListener(v -> {
                 if (busy) return;
                 resInner = in.exists() ? in : null;
                 resCover = cv.exists() ? cv : null;
                 resPrompt = readMeta(d);
+                JSONObject meta=metadata(d);
+                draftText=resPrompt;mode="text";
+                p.edit().putString("ai_mode2",mode).putInt("ai_style",meta.optInt("style",style()))
+                    .putInt("ai_shape2",meta.optInt("shape",shape())).apply();
                 resSavedId = null;
                 lastError = null;
                 shell.rebuild();
@@ -656,6 +673,10 @@ final class AiPane {
         return wrap;
     }
 
+    private static JSONObject metadata(File d){
+        try{return new JSONObject(new String(java.nio.file.Files.readAllBytes(new File(d,"meta.json").toPath()),"UTF-8"));}
+        catch(Exception ignored){return new JSONObject();}
+    }
     private static String readMeta(File d) {
         try {
             byte[] b = java.nio.file.Files.readAllBytes(new File(d, "meta.json").toPath());
@@ -700,6 +721,38 @@ final class AiPane {
     }
 
     // ================================================================ генерация
+
+    private void retryCover(){
+        if(busy||resInner==null||resCover!=null)return;
+        if(!Net.online(a)){lastError=Net.offlineText();shell.rebuild();return;}
+        if(status!=null&&!status.owner&&credits()<1){lastError=L.t("Генерации закончились.");shell.rebuild();return;}
+        File in=resInner,dir=in.getParentFile();
+        String full=Ai.withStyle(resPrompt,metadata(dir).optInt("style",style()));
+        android.content.Context ctx=a.getApplicationContext();
+        int request=++gen;busy=true;busySince=System.currentTimeMillis();busyShape=1;lastError=null;
+        shell.rebuild();
+        NET.execute(()->{
+            File temp=new File(dir,"retry.jpg"),dst=new File(dir,"cover.jpg");
+            String issue=null;
+            try{
+                Bitmap bmp=Thumbs.decodeFit(in,1024);
+                String ref=Ai.jpegB64(bmp,1024);bmp.recycle();
+                Ai.generate(ctx,full,Ai.aspectFor(ctx,Store.COVER),"pair",ref,temp);
+                if(!temp.renameTo(dst))throw new java.io.IOException();
+            }catch(Throwable err){issue=Ai.explain(err);temp.delete();}
+            String message=issue;
+            MAIN.post(()->{
+                if(request!=gen)return;
+                busy=false;lastError=message;
+                if(message==null){
+                    resCover=dst;resSavedId=null;
+                    Store.prefs(ctx).edit().putString("ai_last_dir",dir.getAbsolutePath())
+                        .putString("ai_last_prompt",resPrompt).remove("ai_last_saved").apply();
+                }
+                AiPane pane=live;if(pane!=null){pane.refreshStatus(true);pane.shell.rebuild();}
+            });
+        });
+    }
 
     private void start(FrameLayout result, TextView note, View go) {
         if (busy) return;
@@ -852,6 +905,11 @@ final class AiPane {
         sl.leftMargin = dp(10);
         btns.addView(set, sl);
         col.addView(btns, lp(16));
+        if(pairCapable()&&resCover==null&&resInner!=null&&metadata(resInner.getParentFile()).optInt("shape",-1)==2){
+            TextView redo=Glass.pill(a,L.t("Повторить внешний экран")+" · ✦1",false);
+            redo.setOnClickListener(v->retryCover());
+            col.addView(redo,lp(10));
+        }
         // маленькая аккуратная кнопка на полупрозрачном фоне, без обводки
         boolean saved = resSavedId != null;
         LinearLayout save = new LinearLayout(a);

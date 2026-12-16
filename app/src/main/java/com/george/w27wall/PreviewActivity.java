@@ -35,6 +35,7 @@ public class PreviewActivity extends Activity implements TextureView.SurfaceText
     private LinearLayout toggle;
     private MediaPlayer player;
     private Surface surface;
+    private boolean solo,teaser,sequence;
     private String current = Store.COVER;
     private int deviceH;
     private float[] crop = {0, 0, 1, 1};
@@ -46,6 +47,11 @@ public class PreviewActivity extends Activity implements TextureView.SurfaceText
         super.onCreate(state);
         Glass.edgeToEdge(this);
         item = Lib.get(this, getIntent().getStringExtra("item"));
+        Lib.restoreDraft(getIntent().getExtras(),item);
+        solo=!Store.foldable(this);
+        teaser=getIntent().getBooleanExtra("teaser",false);
+        sequence=!solo && getIntent().getBooleanExtra("sequence",false);
+        if(solo&&item!=null&&item.cover==null)item.cover=item.any();
         coverUrl = getIntent().getStringExtra("cover_url");
         innerUrl = getIntent().getStringExtra("inner_url");
         remote = item == null && (coverUrl != null || innerUrl != null);
@@ -104,10 +110,33 @@ public class PreviewActivity extends Activity implements TextureView.SurfaceText
         bar.setGravity(Gravity.CENTER_VERTICAL);
         toggle = Glass.orbPill(this, R.drawable.ic_screens, L.t("Раскрыть"));
         toggle.setOnClickListener(v -> morphTo(Store.COVER.equals(current) ? Store.INNER : Store.COVER));
-        bar.addView(toggle, new LinearLayout.LayoutParams(0, -2, 1f));
+        if(!solo&&!teaser)bar.addView(toggle, new LinearLayout.LayoutParams(0,-2,1f));
+        else bar.setGravity(Gravity.CENTER);
+        if(!teaser){
+            PhoneUi.Status status=PhoneUi.Status.get(this);
+            View overlay=new View(this){
+                protected void onDraw(android.graphics.Canvas c){
+                    PhoneUi.draw(c,PreviewActivity.this,getWidth(),getHeight(),current,showHome,status);
+                }
+            };
+            showHome=getIntent().getBooleanExtra("icons",false);
+            overlay.setVisibility(showHome?View.VISIBLE:View.GONE);
+            screen.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
+            View clock=Glass.circle(this,R.drawable.ic_apps,48);
+            clock.setContentDescription(L.t("Часы и значки"));
+            clock.setOnClickListener(v->{
+                if(overlay.getVisibility()!=View.VISIBLE){showHome=false;overlay.setVisibility(View.VISIBLE);}
+                else if(!showHome)showHome=true;
+                else overlay.setVisibility(View.GONE);
+                overlay.invalidate();
+            });
+            bar.addView(clock);
+        }
         View replay = Glass.circle(this, R.drawable.ic_refresh, 60);
         ((LinearLayout.LayoutParams) replay.getLayoutParams()).leftMargin = Glass.dp(this, 12);
-        replay.setOnClickListener(v -> playScreen(current));
+        replay.setOnClickListener(v -> {
+            if(sequence && Store.INNER.equals(current))morphTo(Store.COVER);else playScreen(current);
+        });
         bar.addView(replay);
         FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
         root.addView(bar, bl);
@@ -121,7 +150,7 @@ public class PreviewActivity extends Activity implements TextureView.SurfaceText
             bar.setLayoutParams(bl);
             int avail = getResources().getDisplayMetrics().heightPixels - i.top - i.bottom - Glass.dp(this, 260);
             int availW = getResources().getDisplayMetrics().widthPixels - Glass.dp(this, 40);
-            deviceH = Math.min(avail, Math.round(availW / Store.aspect(this, Store.INNER)));
+            deviceH = Math.max(1,Math.min(avail,Math.round(availW / (teaser?teaserAspect():Store.aspect(this,solo?Store.COVER:Store.INNER)))));
             setDeviceWidth(widthFor(current));
             return ins;
         });
@@ -143,7 +172,9 @@ public class PreviewActivity extends Activity implements TextureView.SurfaceText
         pageRoot.post(() -> { if (!isFinishing()) playScreen(current); });
     }
 
-    private int widthFor(String s) { return Math.round(deviceH * Store.aspect(this, s)); }
+    private boolean showHome;
+    private float teaserAspect(){return solo?288f/672f:520f/576f;}
+    private int widthFor(String s) {return Math.round(deviceH*(teaser?teaserAspect():Store.aspect(this,s)));}
 
     private void setDeviceWidth(int w) {
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) device.getLayoutParams();
@@ -184,7 +215,7 @@ public class PreviewActivity extends Activity implements TextureView.SurfaceText
         if (url == null || surface == null) return;
         try {
             MediaPlayer m = new MediaPlayer();
-            m.setDataSource(url);
+            m.setDataSource(this,android.net.Uri.parse(url));
             m.setSurface(surface);
             m.setVolume(0f, 0f);
             m.setOnPreparedListener(x -> {
@@ -247,6 +278,8 @@ public class PreviewActivity extends Activity implements TextureView.SurfaceText
         try {
             MediaPlayer m = new MediaPlayer();
             m.setDataSource(f.getAbsolutePath());
+            if(sequence && Store.COVER.equals(current) && item.inner!=null)
+                m.setOnCompletionListener(mp->{if(player==mp&&!isFinishing()&&Store.COVER.equals(current))morphTo(Store.INNER);});
             m.setSurface(surface);
             m.setVolume(0f, 0f);
             m.setOnPreparedListener(x -> {
@@ -262,6 +295,8 @@ public class PreviewActivity extends Activity implements TextureView.SurfaceText
     private void stopPlayer() {
         if (player != null) {
             android.media.MediaPlayer old = player;
+            old.setOnCompletionListener(null);
+            old.setOnPreparedListener(null);
             player = null;
             UnfoldWallpaperService.media().post(() -> { try { old.release(); } catch (Throwable ignored) { } });
         }

@@ -32,7 +32,7 @@ public class SettingsActivity extends SettingsPart {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        prefs = new FxPrefs(Store.prefs(this), () -> here);     // эффекты — свои для экрана, если так настроено
+        prefs = new FxPrefs(Store.prefs(this), () -> "settings".equals(tab)&&"effects".equals(sub)&&effectFocus!=null?effectFocus:here);     // эффекты — свои для экрана, если так настроено
         lastDpi = getResources().getConfiguration().densityDpi;
         if (!isInMultiWindowMode()) {                       // настоящие пропорции — сразу, ещё до первой страницы
             Rect wb = getWindowManager().getCurrentWindowMetrics().getBounds();
@@ -69,6 +69,7 @@ public class SettingsActivity extends SettingsPart {
         if (savedInstanceState != null) {
             tab = savedInstanceState.getString("tab", tab);
             sub = savedInstanceState.getString("sub");
+            libQuery=savedInstanceState.getString("libQuery","");effectFocus=savedInstanceState.getString("effectFocus");
             addFor = savedInstanceState.getString("addFor");
             applyAfterCrop = savedInstanceState.getString("applyAfterCrop");
             autoCompanion = savedInstanceState.getString("autoCompanion");
@@ -161,6 +162,9 @@ public class SettingsActivity extends SettingsPart {
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
+        if(catalogPane!=null)catalogPane.savePosition();
+        out.putString("libQuery",libQuery);
+        out.putString("effectFocus",effectFocus);
         out.putString("tab", tab);
         out.putString("sub", sub);
         out.putString("addFor", addFor);
@@ -202,6 +206,7 @@ public class SettingsActivity extends SettingsPart {
         @Override public void onReceive(android.content.Context c, Intent i) {
             boolean s = Store.saving(SettingsActivity.this, prefs);
             if (s == lastSaving) return;
+            if("screens".equals(tab))build();
             lastSaving = s;
             if (fxPaints != null) for (Runnable r : fxPaints) r.run();
         }
@@ -350,11 +355,14 @@ public class SettingsActivity extends SettingsPart {
     }
 
     void openSub(String key) {
+        forgetTransfer();
+        effectFocus=null;
         sub = key;
         transition(makePage(tab), 1);
     }
 
     void closeSub() {
+        forgetTransfer();
         sub = null;
         // выбор живёт только внутри списка: уходим из него — выбор сбрасывается вместе с панелью
         if (selecting) { selecting = false; selected.clear(); }
@@ -381,6 +389,7 @@ public class SettingsActivity extends SettingsPart {
     public void onBackPressed() {
         // «Назад» сначала снимает выбор (как в галерее), и только потом уходит со страницы
         if (selecting) { selecting = false; selected.clear(); refreshLibrary(); return; }
+        if ("catalog".equals(tab)&&catalogPane!=null&&catalogPane.backToWeb())return;
         if (sub != null) { closeSub(); return; }
         super.onBackPressed();
     }
@@ -395,6 +404,7 @@ public class SettingsActivity extends SettingsPart {
         if (root != null && here.equals(builtFor)) return;
         builtFor = here;
         root = Glass.backdrop(this);
+        if(catalogPane!=null)catalogPane.savePosition();
         catalogPane = null;                     // другой экран — другая ширина полей
         pages = new FrameLayout(this);
         root.addView(pages, new FrameLayout.LayoutParams(-1, -1));
@@ -456,6 +466,7 @@ public class SettingsActivity extends SettingsPart {
         ensureRoot();
         if (newTab.equals(tab) && currentPage != null) return;
         int dir = Integer.compare(tabIndex(newTab), tabIndex(tab));
+        forgetTransfer();
         tab = newTab;
         sub = null;
         if (selecting) { selecting = false; selected.clear(); }
@@ -727,6 +738,7 @@ public class SettingsActivity extends SettingsPart {
             if (data.getBooleanExtra("deleted", false)) { deleteItem(id); refreshLibrary(); return; }
             boolean fresh = data.getBooleanExtra("fresh", false);
             if (res == RESULT_OK) {
+                Lib.accept(this,it);
                 String[] sc = data.getStringArrayExtra("screens");
                 if (sc != null && sc.length > 0) {
                     boolean need = false;
@@ -746,10 +758,11 @@ public class SettingsActivity extends SettingsPart {
                     else if (!need) Toast.makeText(this, L.t("Готово — обои применены"), Toast.LENGTH_SHORT).show();
                 }
             } else if (res == RESULT_FIRST_USER) {
+                Lib.accept(this,it);
                 Toast.makeText(this, L.t("Сохранено в «Мои обои»"), Toast.LENGTH_SHORT).show();
                 refreshLibrary();
                 Bg.run(() -> { if (Lib.dedupe(getApplicationContext()) > 0) runOnUiThread(this::refreshLibrary); });
-            } else if (fresh) {
+            } else if (fresh && !it.ready) {
                 Lib.delete(this, id);                  // передумали — не засоряем «Мои обои»
             } else refreshLibrary();
             return;

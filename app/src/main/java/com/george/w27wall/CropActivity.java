@@ -28,6 +28,7 @@ public class CropActivity extends Activity {
         super.onCreate(state);
         Glass.edgeToEdge(this);
         item = Lib.get(this, getIntent().getStringExtra("item"));
+        Lib.restoreDraft(getIntent().getExtras(),item);
         screens = getIntent().getStringArrayExtra("screens");
         if (item == null || screens == null || screens.length == 0) { finish(); return; }
         setResult(RESULT_CANCELED, getIntent());
@@ -118,7 +119,9 @@ public class CropActivity extends Activity {
             }
             showStep();
         } else {
-            Lib.put(this, item);
+            if(getIntent().getBooleanExtra("draft",false)){
+                Bundle b=new Bundle();Lib.draft(b,item);getIntent().putExtras(b);
+            }else Lib.put(this, item);
             setResult(RESULT_OK, getIntent());
             finish();
         }

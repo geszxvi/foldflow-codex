@@ -21,7 +21,9 @@ final class Collection {
     private static final String PREF = "ff2_collection_json";
 
     static final class Pair {
-        String id, name, thumb, cover, inner;
+        String id, name, thumb, cover, inner, teaser, phoneTeaser, work, revision;
+        long coverBytes,innerBytes,phoneBytes;
+        int order;
         String phone;                         // склейка «внешний + середина внутреннего» — для обычных телефонов
         String phoneThumb;                    // превью для обычного телефона: финальный кадр склейки, вертикально
         String scene = "";                    // не пусто — живая сцена: cover/inner — её кадры-картинки
@@ -84,6 +86,12 @@ final class Collection {
                 JSONObject o = a.getJSONObject(i);
                 Pair p = new Pair();
                 p.id = o.getString("id");
+                p.order = i;
+                p.work = o.optString("work",stable(p.id));
+                p.revision = o.optString("revision",p.id);
+                if (o.has("preview")) p.teaser=abs(o.getString("preview"));
+                if (o.has("phone_preview")) p.phoneTeaser=abs(o.getString("phone_preview"));
+                p.coverBytes=o.optLong("cover_bytes"); p.innerBytes=o.optLong("inner_bytes"); p.phoneBytes=o.optLong("phone_bytes");
                 p.name = en ? o.optString("name_en", o.optString("name")) : o.optString("name");
                 String ru = o.optString("name"), enName = o.optString("name_en", ru);
                 if (!ru.isEmpty()) { NAMES.put(ru, enName); NAMES.put(enName, ru); EN.put(enName, Boolean.TRUE); }
@@ -115,36 +123,64 @@ final class Collection {
         list.addAll(0, top);
     }
 
-    /** Метка «откуда»: у склейки для обычного телефона — своя, чтобы не путать с парой для Fold. */
-    static String origin(Context c, Pair p) {
-        return "col:" + p.id + (p.phone != null && p.scene.isEmpty() && !Store.foldable(c) ? ":phone2" : "");
+    static boolean portrait(Context c,Pair p) {
+        return p.phone!=null && p.scene.isEmpty() && !Store.foldable(c);
+    }
+    static String stable(String id) {
+        return id.replaceFirst("_p[0-9]+$","").replaceFirst("_(?:v|bl)?[0-9]+$","");
+    }
+    static String origin(Context c,Pair p) {
+        return "col:"+p.revision+(portrait(c,p)?":phone2":"");
+    }
+    static boolean sameWork(Pair p,Lib.Item it) {
+        if (!it.origin.startsWith("col:")) return false;
+        String old=it.origin.substring(4).replaceFirst(":phone[0-9]*$","");
+        return stable(old).equals(p.work) || old.equals(p.id);
+    }
+    static boolean otherVariant(Context c,Lib.Item it) {
+        if (!"collection".equals(it.tag) || !it.origin.startsWith("col:") || !it.scene.isEmpty()) return false;
+        for (Pair x:cached(c)) if (sameWork(x,it) && x.phone!=null)
+            return it.origin.endsWith(":phone2")!=portrait(c,x);
+        return false;
     }
 
     private static String abs(String u) { return u.startsWith("http") ? u : BASE + u; }
 
     /** Скачать пару и собрать обои (ещё не сохранённые — сохранятся, если применить или нажать «Сохранить»). Не из главного потока. */
-    static Lib.Item download(Context c, Pair p, Updater.Progress prog) throws Exception {
+    static Lib.Item download(Context c, Pair p, String previous, Updater.Progress prog) throws Exception {
         Lib.Item it = Lib.newItem("Fold Flow 2 · " + p.name);
         it.tag = "collection";
         it.origin = origin(c, p);
         it.scene = p.scene;
         boolean live = !p.scene.isEmpty();
         String ext = live ? "jpg" : "mp4";
-        java.io.File a = new java.io.File(c.getCacheDir(), "col_" + p.id + "_c." + ext);
-        java.io.File b = new java.io.File(c.getCacheDir(), "col_" + p.id + "_i." + ext);
+        boolean phone = portrait(c,p);
+        it.ready=true;
+        it.previous=previous;
+        it.kept=false;
+        java.io.File dir=new java.io.File(c.getCacheDir(),"transfers");
+        dir.mkdirs();
+        java.io.File a=new java.io.File(dir,it.id+"_a."+ext), b=new java.io.File(dir,it.id+"_b."+ext);
+        long total=p.coverBytes+p.innerBytes;
+        int split=phone?95:total>0&&p.coverBytes>0&&p.innerBytes>0?(int)(94*p.coverBytes/total):40;
+        boolean complete=false;
         try {
-            // Обычный телефон (не Fold): на «внешний» экран — склеенное видео, вся история целиком
-            boolean phone = !live && p.phone != null && !Store.foldable(c);
-            Catalog.download(phone ? p.phone : p.cover, a, prog == null ? null : x -> prog.on(x * 24 / 100));
-            Catalog.download(p.inner, b, prog == null ? null : x -> prog.on(24 + x * 70 / 100));
-            try (java.io.InputStream in = new java.io.FileInputStream(a)) { it.cover = Lib.importStream(c, it, in, !live, ext); }
-            if (prog != null) prog.on(97);
-            try (java.io.InputStream in = new java.io.FileInputStream(b)) { it.inner = Lib.importStream(c, it, in, !live, ext); }
-        } finally { a.delete(); b.delete(); }
-        it.base = it.inner;
-        synchronized (Lib.class) { Lib.put(c, it); }
-        if (prog != null) prog.on(100);
-        return it;
+            Catalog.download(phone?p.phone:p.cover,a,prog==null?null:x->prog.on(x*split/100));
+            if (!phone) Catalog.download(p.inner,b,prog==null?null:x->prog.on(split+x*(94-split)/100));
+            try (InputStream in=new java.io.FileInputStream(a)) { it.cover=Lib.importStream(c,it,in,!live,ext); }
+            if(prog!=null)prog.on(97);
+            // Aliases share one physical file. A wide display may use the inner slot in phone mode.
+            if(phone) it.inner=it.cover.copy();
+            else try (InputStream in=new java.io.FileInputStream(b)) { it.inner=Lib.importStream(c,it,in,!live,ext); }
+            it.base=phone?it.cover:it.inner;
+            Lib.put(c,it);
+            complete=true;
+            if(prog!=null)prog.on(100);
+            return it;
+        } finally {
+            a.delete(); b.delete();
+            if(!complete) Lib.purge(c,it);
+        }
     }
 
     private Collection() { }

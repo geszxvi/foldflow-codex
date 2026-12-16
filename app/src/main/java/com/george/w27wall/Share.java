@@ -51,7 +51,7 @@ final class Share {
                     return;
                 }
                 Intent send = new Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, fu)
-                        .putExtra(Intent.EXTRA_TEXT, title + L.t(" — обои для Galaxy Z Fold · Fold Flow 2"))
+                        .putExtra(Intent.EXTRA_TEXT, title + (Store.foldable(a)?L.t(" — обои для Galaxy Z Fold · Fold Flow 2"):" · Fold Flow 2"))
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 a.startActivity(Intent.createChooser(send, L.t("Поделиться обоями")));
             });
@@ -59,7 +59,8 @@ final class Share {
     }
 
     private static Bitmap render(Activity a, Lib.Item ci, Lib.Item ii, String title) {
-        int W = 2000, H = 1400;
+        boolean solo=!Store.foldable(a);
+        int W = solo?1080:2000, H = solo?1920:1400;
         Bitmap out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(out);
         Paint bg = new Paint();
@@ -72,10 +73,15 @@ final class Share {
         float left = (W - cw - iw - gap) / 2f, top = H * 0.1f;
         if (ci == null) ci = ii;
         if (ii == null) ii = ci;
+        if(solo){
+            float w=Math.min(W*.88f,sh*ac);
+            drawScreen(a,c,ci,ci.cover!=null?ci.cover:ci.any(),Store.COVER,new RectF((W-w)/2,top,(W+w)/2,top+sh),44);
+        }else{
         drawScreen(a, c, ci, ci.cover != null ? ci.cover : ci.any(), Store.COVER, new RectF(left, top, left + cw, top + sh), 44);
         drawScreen(a, c, ii, ii.inner != null ? ii.inner : ii.any(), Store.INNER,
                 new RectF(left + cw + gap, top, left + cw + gap + iw, top + sh), 30);
 
+        }
         Paint t = new Paint(Paint.ANTI_ALIAS_FLAG);
         t.setColor(0xF2FFFFFF);
         t.setTextSize(52);

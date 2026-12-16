@@ -60,6 +60,7 @@ abstract class LibraryPart extends DiscoverPart {
         sub.setPadding(0, dp(2), 0, 0);
         col.addView(sub);
         // Одна строка управления: фильтры слева, поиск и сортировка справа
+        if(!Store.foldable(this)&&"pairs".equals(prefs.getString("lib_filter","all")))prefs.edit().putString("lib_filter","all").apply();
         String f = prefs.getString("lib_filter", "all"), so = prefs.getString("lib_sort", "new");
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -112,6 +113,7 @@ abstract class LibraryPart extends DiscoverPart {
         for (Lib.Item x : items) if (matches(x, "all")) total++;
         for (int i = 0; i < LIB_F_V.length; i++) {
             String v = LIB_F_V[i];
+            if ("pairs".equals(v) && !Store.foldable(this)) continue;
             int n = 0;
             for (Lib.Item x : items) if (matches(x, v)) n++;
             // фильтр, где нечего выбирать (пусто или то же, что «Все»), не показываем
@@ -162,13 +164,50 @@ abstract class LibraryPart extends DiscoverPart {
     /** Главная «Моих обоев»: подборка дня, мои обои с быстрыми кнопками, рекомендуемое, создание с ИИ. */
     void buildLibraryHome(LinearLayout col, boolean inner) {
         libGrid = null;
-        col.addView(dailyCard(), lp(16));
-        col.addView(collectionSection(inner), lp(14));
+        boolean any=false;
+        for (Lib.Item x:Lib.all(this)) if(x.kept){any=true; break;}
+        if (any) col.addView(mineSection(inner),lp(16));
+        else {
+            TextView get=Glass.pill(this,L.t("Выбрать из Fold Flow"),true);
+            get.setOnClickListener(v->openShowcase());
+            col.addView(get,lp(16));
+        }
+        TextView add=Glass.pill(this,L.t("Добавить своё"),false);
+        add.setOnClickListener(v->showAddSheet());
+        col.addView(add,lp(10));
+        if (any) {
+            android.widget.HorizontalScrollView hs=new android.widget.HorizontalScrollView(this);
+            hs.setHorizontalScrollBarEnabled(false);
+            LinearLayout strip=new LinearLayout(this);
+            for (String id:new String[]{"all","recent","fav","video","ai"}) {
+                TextView chip=Filters.chip(this,libListTitle(id));
+                chip.setOnClickListener(v->openLibraryList(id));
+                LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,-2);
+                cp.rightMargin=dp(8);strip.addView(chip,cp);
+            }
+            for(String folder:folders()){
+                TextView chip=Filters.chip(this,"▱  "+folder);
+                chip.setOnClickListener(v->{ openLibraryList("folder:"+folder); });
+                strip.addView(chip);
+            }
+            hs.addView(strip);
+            col.addView(hs,lp(12));
+        }
         if (prefs.getBoolean(Store.SYS_ROTATE, false)) col.addView(rotateCard(), lp(14));
-        col.addView(mineSection(inner), lp(14));
+        col.addView(collectionSection(inner),lp(16));
         col.addView(gallerySection(), lp(14));
-        col.addView(recommendSection(inner), lp(14));
         col.addView(aiSection(inner), lp(14));
+    }
+
+    void openShowcase(){
+        switchTab("catalog");
+        if(catalogPane!=null) catalogPane.selectTab(8);
+    }
+
+    java.util.Set<String> folders(){
+        java.util.Set<String> out=new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for(Lib.Item it:Lib.all(this))if(it.kept&&!it.folder.isEmpty())out.add(it.folder);
+        return out;
     }
 
     /** Карточка-секция: заголовок, счётчик и «›» (весь заголовок нажимается). */
@@ -230,6 +269,7 @@ abstract class LibraryPart extends DiscoverPart {
     }
 
     String libListTitle(String key) {
+        if(key.startsWith("folder:"))return key.substring(7);
         switch (key) {
             case "recent": return L.t("Недавние");
             case "fav": return L.t("Избранное");
@@ -367,7 +407,7 @@ abstract class LibraryPart extends DiscoverPart {
             @Override public void pair(android.net.Uri a, android.net.Uri b) { previewFromGallery(a, b); }
             @Override public void more() { pickFromGallery(); }
             @Override public void selecting(int n) {
-                cap.setText(n == 0 ? L.t("Ваши фото · нажмите — предпросмотр, удерживайте — пара")
+                cap.setText(n == 0 ? (Store.foldable(this)?L.t("Ваши фото · нажмите — предпросмотр, удерживайте — пара"):L.t("Ваши фото"))
                         : L.t("Выберите второе — для внутреннего экрана"));
             }
         });
@@ -429,7 +469,7 @@ abstract class LibraryPart extends DiscoverPart {
             runOnUiThread(() -> {
                 if (us.isEmpty()) { cap.setText(L.t("В галерее пока нет фото")); return; }
                 fan.setPhotos(us, bs, vids);
-                cap.setText(L.t("Ваши фото · нажмите — предпросмотр, удерживайте — пара"));
+                cap.setText((Store.foldable(this)?L.t("Ваши фото · нажмите — предпросмотр, удерживайте — пара"):L.t("Ваши фото")));
             });
         });
         c.addView(acts, lp(14));
@@ -530,8 +570,10 @@ abstract class LibraryPart extends DiscoverPart {
                 return;
             }
             all[0] = list;
+            List<Collection.Pair> newest=new java.util.ArrayList<>(list);
+            newest.sort(java.util.Comparator.comparingInt(x->x.order));
             List<View> cells = new java.util.ArrayList<>();
-            for (int i = 0; i < Math.min(3, list.size()); i++) cells.add(collectionCell(list.get(i), tileH));
+            for (int i = 0; i < Math.min(3, list.size()); i++) cells.add(collectionCell(newest.get(i), tileH));
             if (inner) {
                 holder.addView(cellRow(cells, 3), new LinearLayout.LayoutParams(-1, -2));
             } else {
@@ -558,11 +600,29 @@ abstract class LibraryPart extends DiscoverPart {
     }
 
     /** Плитка пары: превью (оба экрана рядом) и название. */
-    private View collectionCell(Collection.Pair p, int tileH) {
+    View collectionCell(Collection.Pair p, int tileH) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
         String th = !Store.foldable(this) && p.phoneThumb != null ? p.phoneThumb : p.thumb;
         FrameLayout t = webTile(th, null, tileH, () -> openCollection(p));
+        t.setContentDescription(p.name);
+        t.setTag("work:"+p.id);
+        boolean phone=Collection.portrait(this,p);
+        long bytes=phone?p.phoneBytes:p.coverBytes+p.innerBytes;
+        String clip=phone?p.phoneTeaser:p.teaser;
+        if(clip!=null) {
+            View play=Glass.circle(this,R.drawable.ic_play,40);
+            play.setContentDescription(L.t("Предпросмотр")+" · "+p.name);
+            play.setOnClickListener(v->{
+                forgetTransfer();
+                Intent x=new Intent(this,PreviewActivity.class);
+                x.putExtra("name",p.name).putExtra("teaser",true).putExtra("cover_url",clip);
+                startActivity(x);
+            });
+            FrameLayout.LayoutParams pp=new FrameLayout.LayoutParams(dp(40),dp(40),Gravity.START|Gravity.BOTTOM);
+            pp.bottomMargin=pp.leftMargin=dp(6);
+            t.addView(play,pp);
+        }
         DownloadRing.add(t, p);
         cell.addView(t, new LinearLayout.LayoutParams(-1, tileH));
         TextView nm = Glass.text(this, p.name, 13, Glass.TEXT_2, false);
@@ -570,6 +630,28 @@ abstract class LibraryPart extends DiscoverPart {
         nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
         nm.setPadding(dp(4), dp(8), dp(4), 0);
         cell.addView(nm);
+        TextView info=Glass.text(this,"",12,Glass.TEXT_3,false);
+        info.setPadding(dp(4),dp(1),0,0);
+        info.setSingleLine(true);
+        Runnable status=()->{
+            String origin=Collection.origin(this,p);
+            String label=bytes>0?mb(bytes):"";
+            for(Lib.Item x:Lib.all(this)) {
+                if(origin.equals(x.origin) && (x.kept||x.ready)){
+                    label=x.ready?L.t("Готово к просмотру"):L.t("Сохранено"); break;
+                }
+                if(x.kept && Collection.sameWork(p,x) && !Collection.otherVariant(this,x))
+                    label=L.t("Обновить")+" · "+label;
+            }
+            if(failedDownloads.contains(p.id))label=L.t("Повторить");
+            info.setText(label);
+            info.setVisibility(label.isEmpty()?View.GONE:View.VISIBLE);
+        };
+        info.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+            public void onViewAttachedToWindow(View v){ cardInfo.put(v,status);status.run(); }
+            public void onViewDetachedFromWindow(View v){ cardInfo.remove(v); }
+        });
+        cell.addView(info);
         return cell;
     }
 
@@ -597,32 +679,58 @@ abstract class LibraryPart extends DiscoverPart {
         };
         java.util.List<Collection.Pair> have = Collection.cached(this);
         if (!have.isEmpty()) fill.accept(have);
-        Bg.run(() -> {
-            java.util.List<Collection.Pair> fresh = Collection.load(this);
-            if (fresh.isEmpty()) return;
-            runOnUiThread(() -> { if (!isFinishing()) fill.accept(fresh); });
-        });
+        TextView retry=Glass.pill(this,L.t("Загружаем…"),false);
+        if(!have.isEmpty()) retry.setVisibility(View.GONE);
+        col.addView(retry,lp(8));
+        Runnable load=()->{
+            retry.setEnabled(false);
+            Bg.run(()->{
+                java.util.List<Collection.Pair> fresh=Collection.load(this);
+                runOnUiThread(()->{
+                    if(isDestroyed()||isFinishing())return;
+                    if(!fresh.isEmpty()){
+                        if(fresh!=have)fill.accept(fresh);
+                        retry.setVisibility(View.GONE);
+                    }else if(have.isEmpty()){
+                        retry.setEnabled(true);
+                        retry.setText(L.t("Не удалось загрузить")+" · "+L.t("Повторить"));
+                    }
+                });
+            });
+        };
+        retry.setOnClickListener(v->load.run());load.run();
     }
 
-    /** Скачать пару из коллекции и открыть «Применить» (если передумать — обои не сохранятся). */
+    private final java.util.Map<View,Runnable> cardInfo=new java.util.IdentityHashMap<>();
+    private static final java.util.Set<String> failedDownloads=new java.util.HashSet<>();
+    void refreshCards(){for(Runnable update:new java.util.ArrayList<>(cardInfo.values()))update.run();}
+    private static Transfer latest;
+    static void forgetTransfer(){latest=null;}
+    private void reviewItem(Lib.Item item){
+        forgetTransfer();
+        Intent x=new Intent(this,ApplyActivity.class);
+        x.putExtra("item",item.id).putExtra("fresh",item.ready);
+        startActivityForResult(x,REQ_APPLY_ITEM);
+    }
     void openCollection(Collection.Pair p) {
-        if (transfers.containsKey(p.id)) return;
-        Lib.Item same = Lib.byOrigin(this, Collection.origin(this, p));
-        Lib.Item older = null;                           // та же пара, но старой версии (или без метки) — заменим новой
-        if (same == null) {
-            String nm = "Fold Flow 2 · " + p.name;
-            for (Lib.Item x : Lib.all(this)) if (x.kept && "collection".equals(x.tag) && (nm.equals(x.name) || ("Fold Flow · " + p.name).equals(x.name))) { older = x; break; }
-            if (older != null && !Net.online(this)) { same = older; older = null; }   // без сети — открыть, что есть
+        latest=transfers.get(p.id);
+        if(latest!=null)return;
+        String exact=Collection.origin(this,p);
+        Lib.Item old=null;
+        for(Lib.Item x:Lib.all(this)){
+            if(exact.equals(x.origin) && (x.kept||x.ready)){reviewItem(x);return;}
+            if(x.kept && Collection.sameWork(p,x) && !Collection.otherVariant(this,x))old=x;
         }
-        if (same != null) {                              // эта пара уже в «Моих обоях» — открыть её, а не качать заново
-            Intent x = new Intent(this, ApplyActivity.class);
-            x.putExtra("item", same.id);
-            startActivityForResult(x, REQ_APPLY_ITEM);
+        if(!Net.online(this)){
+            if(old!=null)reviewItem(old);
+            else Toast.makeText(this,Net.offlineText(),Toast.LENGTH_LONG).show();
             return;
         }
-        if (!Net.online(this)) { android.widget.Toast.makeText(this, Net.offlineText(), android.widget.Toast.LENGTH_LONG).show(); return; }
-        Transfer t = new Transfer(p, older);
+        failedDownloads.remove(p.id);
+        Transfer t=new Transfer(p,old);
         transfers.put(p.id,t);
+        latest=t;
+        refreshCards();
         DownloadRing.update(p.id,0);
         t.start(getApplicationContext());
     }
@@ -640,11 +748,11 @@ abstract class LibraryPart extends DiscoverPart {
     @Override protected void onPostResume() {
         super.onPostResume();
         foreground = new java.lang.ref.WeakReference<>(this);
-        deliverTransfer();
+        refreshCards();
     }
 
     @Override protected void onPause() {
-        if (foreground.get() == this) foreground.clear();
+        if (foreground.get() == this) { foreground.clear(); if(!isChangingConfigurations())forgetTransfer(); }
         super.onPause();
     }
 
@@ -653,7 +761,6 @@ abstract class LibraryPart extends DiscoverPart {
         final Lib.Item old;
         int percent;
         boolean done;
-        Lib.Item result;
 
         Transfer(Collection.Pair pair, Lib.Item old) {
             this.pair = pair;
@@ -668,49 +775,24 @@ abstract class LibraryPart extends DiscoverPart {
             Bg.run(() -> {
                 Lib.Item loaded = null;
                 try {
-                    loaded = Collection.download(app, pair, pc -> transferUi.post(() -> progress(pc)));
-                    if (old != null) Lib.replace(app,old,loaded);
+                    loaded = Collection.download(app, pair, old==null?"":old.id, pc -> transferUi.post(() -> progress(pc)));
                 } catch (Throwable e) { Store.log(app,L.t("коллекция: ") + e.getMessage()); }
                 Lib.Item item = loaded;
                 transferUi.post(() -> {
-                    result = item;
                     done = true;
                     DownloadRing.update(pair.id,-1);
                     LibraryPart host = foreground.get();
-                    if (host != null) host.deliverTransfer();
+                    transfers.remove(pair.id);
+                    if (item==null) failedDownloads.add(pair.id);
+                    if (host!=null)host.refreshCards();
+                    if(latest!=this)return;
+                    latest=null;
+                    if(host==null||host.isFinishing()||host.isDestroyed())return;
+                    if(item!=null)host.reviewItem(item);
+                    else Toast.makeText(host,L.t("Не удалось загрузить. Нажмите ещё раз."),Toast.LENGTH_LONG).show();
                 });
             });
         }
-    }
-
-    private void deliverTransfer() {
-        if (isFinishing() || isDestroyed() || foreground.get() != this) return;
-        Transfer ready = null;
-        for (Transfer t : transfers.values()) {
-            if (t.done) { ready = t; break; }
-        }
-        if (ready == null) return;
-        transfers.remove(ready.pair.id);
-        if (ready.result == null) {
-            Dialog error = Glass.sheet(this, L.t("Не получилось"), L.t("Не удалось загрузить обои. Проверьте интернет и попробуйте ещё раз."),
-                    new String[]{L.t("Закрыть")}, null);
-            if (error.getWindow() != null) {
-                error.getWindow().getDecorView().addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-                    public void onViewAttachedToWindow(View v) { }
-                    public void onViewDetachedFromWindow(View v) {
-                        v.removeOnAttachStateChangeListener(this);
-                        transferUi.post(LibraryPart.this::deliverTransfer);
-                    }
-                });
-            }
-            return;
-        }
-        if (ready.old != null) refreshLibrary();
-        Intent x = new Intent(this, ApplyActivity.class);
-        x.putExtra("item",ready.result.id);
-        x.putExtra("fresh",ready.old == null);
-        foreground.clear();
-        startActivityForResult(x, REQ_APPLY_ITEM);
     }
 
     static java.util.List<Sources.Hit> recoCache;
@@ -719,7 +801,7 @@ abstract class LibraryPart extends DiscoverPart {
     View recommendSection(boolean inner) {
         LinearLayout c = section(L.t("Рекомендуемое"), null, () -> {
             switchTab("catalog");
-            if (catalogPane != null) catalogPane.selectTab(1);
+            if (catalogPane != null) catalogPane.selectTab(prefs.getBoolean(Store.DEV_SOURCES,false)?1:8);
         });
         int perRow = inner ? 4 : 3;
         int tileW = (sectionInnerW() - dp(10) * (perRow - 1)) / perRow;
@@ -894,7 +976,7 @@ abstract class LibraryPart extends DiscoverPart {
         boolean inner = libInner;
         List<Lib.Item> shown = new java.util.ArrayList<>();
         String needle = libQuery.toLowerCase();
-        for (Lib.Item x : items) if (matches(x, f) && (needle.isEmpty() || x.name.toLowerCase().contains(needle) || x.shown(this).toLowerCase().contains(needle))) shown.add(x);
+        for (Lib.Item x : items) if ((sub==null||!sub.startsWith("folder:")||x.folder.equals(sub.substring(7))) && matches(x, f) && (needle.isEmpty() || x.name.toLowerCase().contains(needle) || x.shown(this).toLowerCase().contains(needle))) shown.add(x);
         if ("name".equals(so)) shown.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
         else if ("used".equals(so)) {
             List<String> h = Store.history(this);
@@ -1064,12 +1146,37 @@ abstract class LibraryPart extends DiscoverPart {
         dragScroll = null;
     }
 
+    private void fileSelection(){
+        java.util.List<String> options=new java.util.ArrayList<>(folders());
+        int n=options.size();
+        options.add(L.t("Новая папка"));options.add(L.t("Убрать из папки"));
+        Glass.sheet(this,L.t("Переместить в папку"),null,options.toArray(new String[0]),i->{
+            if(i<0)return;
+            if(i!=n){assignFolder(i<n?options.get(i):"");return;}
+            android.widget.EditText field=new android.widget.EditText(this);
+            field.setSingleLine(true);field.setHint(L.t("Название"));
+            field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(32)});
+            new android.app.AlertDialog.Builder(this).setTitle(L.t("Новая папка")).setView(field)
+                .setPositiveButton(L.t("Сохранить"),(d,k)->{
+                    String name=field.getText().toString().trim();
+                    if(!name.isEmpty())assignFolder(name);
+                }).setNegativeButton(L.t("Отмена"),null).show();
+        });
+    }
+    private void assignFolder(String name){
+        synchronized(Lib.class){
+            List<Lib.Item> all=Lib.all(this);
+            for(Lib.Item it:all)if(selected.contains(it.id)){it.folder=name;it.kept=true;}
+            Lib.saveAll(this,all);
+        }
+        selected.clear();selecting=false;refreshLibrary();
+    }
     void updateSelectionBar() {
         boolean show = selecting && "library".equals(tab);
         if (!show) { if (selBar != null) selBar.setVisibility(View.GONE); return; }
         if (selBar == null || selBar.getParent() != root) {
             // Капсула как наверху экрана обоев: счётчик и простые значки без кругов
-            Glass.IconBar bar = new Glass.IconBar(this, 44);
+            Glass.IconBar bar = new Glass.IconBar(this, 39);
             selCount = Glass.text(this, "", 15, Glass.WHITE, false);
             selCount.setPadding(dp(12), 0, dp(8), 0);
             bar.addView(selCount, 0, new LinearLayout.LayoutParams(-2, -2));
@@ -1089,6 +1196,7 @@ abstract class LibraryPart extends DiscoverPart {
                 Lib.saveAll(this, all);
                 selecting = false; selected.clear(); refreshLibrary();
             });
+            bar.add(R.drawable.ic_gallery,L.t("Переместить в папку"),this::fileSelection);
             bar.add(R.drawable.ic_trash, L.t("Удалить"), () -> Glass.sheet(this, L.t("Удалить ") + selected.size() + " " + plural(selected.size()) + "?", null,
                     new String[]{L.t("Удалить"), L.t("Отмена")}, i -> {
                         if (i != 0) return;
@@ -1124,7 +1232,8 @@ abstract class LibraryPart extends DiscoverPart {
             if (gone == null) continue;
             pendingPurge.add(gone);
             for (String s : new String[]{Store.COVER, Store.INNER})
-                if (id.equals(prefs.getString(Store.activeKey(s), null))) { pendingActive.put(s, id); e.remove(Store.activeKey(s)); }
+                for(String key:new String[]{Store.activeKey(s),Store.lockKey(s)})
+                    if(id.equals(prefs.getString(key,null))){pendingActive.put(key,id);e.remove(key);}
         }
         e.apply();
         if (pendingPurge.isEmpty()) return;
@@ -1145,7 +1254,7 @@ abstract class LibraryPart extends DiscoverPart {
         root.removeCallbacks(purgeNow);
         SharedPreferences.Editor e = prefs.edit();
         for (Lib.Item it : pendingPurge) Lib.restore(this, it);
-        for (java.util.Map.Entry<String, String> en : pendingActive.entrySet()) e.putString(Store.activeKey(en.getKey()), en.getValue());
+        for (java.util.Map.Entry<String, String> en : pendingActive.entrySet()) if (!prefs.contains(en.getKey())) e.putString(en.getKey(), en.getValue());
         e.apply();
         pendingPurge.clear();
         pendingActive.clear();
@@ -1191,16 +1300,24 @@ abstract class LibraryPart extends DiscoverPart {
         r.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView clean = Filters.chip(this, L.t("Очистить кэш"));
         r.addView(clean);
-        Runnable count = () -> Bg.run(() -> {
-            long libB = dirSize(Lib.root(this)), cacheB = dirSize(getCacheDir());
-            runOnUiThread(() -> t.setText(L.t("Обои занимают ") + mb(libB) + L.t(" · кэш ") + mb(cacheB)));
+        java.io.File previews=new java.io.File(getCacheDir(),"thumbs");
+        Runnable count=()->Bg.run(()->{
+            long used=dirSize(Lib.root(this)),safe=dirSize(previews);
+            runOnUiThread(()->{
+                t.setText(L.t("Обои занимают ")+mb(used));
+                clean.setText(L.t("Очистить кэш")+" · "+mb(safe));
+                clean.setEnabled(safe>0);
+            });
         });
         count.run();
-        clean.setOnClickListener(v -> Bg.run(() -> {
-            java.io.File[] fs = getCacheDir().listFiles();
-            if (fs != null) for (java.io.File x : fs) deleteTree(x);
-            runOnUiThread(() -> { Toast.makeText(this, L.t("Кэш очищен"), Toast.LENGTH_SHORT).show(); count.run(); });
-        }));
+        clean.setOnClickListener(v->{
+            clean.setEnabled(false);
+            Bg.run(()->{
+                java.io.File[] files=previews.listFiles();
+                if(files!=null)for(java.io.File f:files)if(f.isFile()&&!f.getName().endsWith(".tmp"))f.delete();
+                count.run();
+            });
+        });
         return r;
     }
 
@@ -1249,7 +1366,9 @@ abstract class LibraryPart extends DiscoverPart {
         t.setPadding(0, dp(8), 0, 0);
         in.addView(t, new LinearLayout.LayoutParams(-2, -2));
         box.addView(in, new FrameLayout.LayoutParams(-1, -1));
+        boolean solo=!Store.foldable(this);
         int th = tileThumbH > 0 ? tileThumbH : dp(100);
+        if(solo)th=Math.max(th,Math.min(dp(264),Math.round(th*1.93f)));
         card.addView(box, new LinearLayout.LayoutParams(-1, th + dp(10)));
         TextView pad = Glass.text(this, " ", 12, Glass.TEXT_2, false);
         pad.setPadding(dp(4), dp(7), dp(4), 0);
@@ -1289,11 +1408,15 @@ abstract class LibraryPart extends DiscoverPart {
             ph.setBackground(Glass.chrome(this, dp(14), false));
             pics.addView(ph, new LinearLayout.LayoutParams(Math.round(th * 0.9f), th));
         }
-        if (it.cover != null) {
+        if(solo && it.any()!=null) {
+            Lib.Slot portrait=it.cover!=null?it.cover:it.any();
+            int tw=Math.round(th*.57f);
+            pics.addView(thumb(it,portrait,Store.COVER,tw,th),new LinearLayout.LayoutParams(tw,th));
+        } else if (it.cover != null) {
             int tw = Math.round(th * Store.aspect(this, Store.COVER));
             pics.addView(thumb(it, it.cover, Store.COVER, tw, th), new LinearLayout.LayoutParams(tw, th));
         }
-        if (it.inner != null) {
+        if (!solo && it.inner != null) {
             int tw = Math.round(th * Store.aspect(this, Store.INNER));
             LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(tw, th);
             if (it.cover != null) l.leftMargin = dp(3);
@@ -1619,7 +1742,8 @@ abstract class LibraryPart extends DiscoverPart {
                     openCrop(it.id, new String[]{target});
                     return;
                 }
-                boolean image = !fBase.video();
+                if (!Store.foldable(this)) {openCrop(it.id,new String[]{here});return;}
+        boolean image = !fBase.video();
                 String[] opts = image
                         ? new String[]{L.t("Пара из одной картинки — авто"), L.t("Пара: обрезать под каждый экран"), L.t("Только внешний"), L.t("Только внутренний")}
                         : new String[]{L.t("Пара: внешний и внутренний"), L.t("Только внешний"), L.t("Только внутренний")};

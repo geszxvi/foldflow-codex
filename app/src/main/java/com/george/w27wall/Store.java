@@ -91,36 +91,38 @@ final class Store {
     /** Обои, из которых выбирает расписание и «следующие»: без неоставленных сюрпризов; по желанию — только избранные. */
     static java.util.List<Lib.Item> rotationPool(Context c) {
         java.util.List<Lib.Item> all = new java.util.ArrayList<>();
-        for (Lib.Item it : Lib.all(c)) if (it.kept && (it.cover != null || it.inner != null)) all.add(it);
-        if (prefs(c).getBoolean(SYS_ROTATE_FAV, false)) {
-            java.util.List<Lib.Item> fav = new java.util.ArrayList<>();
-            for (Lib.Item it : all) if (it.fav) fav.add(it);
-            if (fav.size() >= 2) return fav;
+        String folder=prefs(c).getString("sys_folder","");
+        boolean fav=prefs(c).getBoolean(SYS_ROTATE_FAV,false);
+        for(Lib.Item it:Lib.all(c)){
+            if(!it.kept||it.ready||(it.cover==null&&it.inner==null)||Collection.otherVariant(c,it))continue;
+            if(!folder.isEmpty()?!folder.equals(it.folder):(fav&&!it.fav))continue;
+            all.add(it);
         }
         return all;
     }
 
-    /** Поставить следующие обои из «Моих обоев» по кругу (для плитки и расписания). */
-    static Lib.Item next(Context c) {
-        java.util.List<Lib.Item> all = rotationPool(c);
-        if (all.isEmpty()) return null;
-        SharedPreferences p = prefs(c);
-        String cur = p.getString(activeKey(INNER), p.getString(activeKey(COVER), null));
-        int i = 0;
-        for (int k = 0; k < all.size(); k++) if (all.get(k).id.equals(cur)) i = k;
-        // приоритет — парам: так оба экрана меняются вместе
-        for (int step = 1; step <= all.size(); step++) {
-            Lib.Item it = all.get((i + step) % all.size());
-            if (it.pair() || step == all.size()) {
-                SharedPreferences.Editor e = p.edit();
-                if (it.cover != null) e.putString(activeKey(COVER), it.id);
-                if (it.inner != null) e.putString(activeKey(INNER), it.id);
-                e.putLong(KEY_ROTATED_AT, System.currentTimeMillis()).apply();
-                markUsed(c, it.id);
-                return it;
-            }
+    static Lib.Item upcoming(Context c){
+        java.util.List<Lib.Item> pool=rotationPool(c);
+        SharedPreferences p=prefs(c);
+        boolean fold=foldable(c);
+        String cur=p.getString(activeKey(fold?INNER:COVER),p.getString(activeKey(COVER),null));
+        int pos=-1;
+        for(int i=0;i<pool.size();i++)if(pool.get(i).id.equals(cur))pos=i;
+        for(int i=1;i<=pool.size();i++){
+            Lib.Item it=pool.get((pos+i)%pool.size());
+            if(!it.id.equals(cur))return it;
         }
         return null;
+    }
+
+    static Lib.Item next(Context c){
+        Lib.Item it=upcoming(c);
+        if(it==null)return null;
+        SharedPreferences.Editor e=prefs(c).edit();
+        if(it.cover!=null)e.putString(activeKey(COVER),it.id);
+        if(it.inner!=null)e.putString(activeKey(INNER),it.id);
+        e.putLong(KEY_ROTATED_AT,System.currentTimeMillis()).apply();
+        markUsed(c,it.id);return it;
     }
 
     /** Если включено расписание и пора — сменить обои. */

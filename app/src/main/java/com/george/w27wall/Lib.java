@@ -49,11 +49,13 @@ final class Lib {
             i.base = base == null ? null : base.copy();
             i.cover = cover == null ? null : cover.copy();
             i.inner = inner == null ? null : inner.copy();
-            i.tag = tag; i.fav = fav; i.kept = kept; i.origin = origin; i.scene = scene;
+            i.tag = tag; i.fav = fav; i.kept = kept; i.origin = origin; i.scene = scene; i.folder = folder; i.previous = previous; i.ready = ready;
             return i;
         }
 
         String id, name;
+        String folder = "", previous = "";
+        boolean ready;
 
         /** Имя для показа — на языке приложения: «ИИ · …» ↔ «AI · …», пары коллекции — по словарю коллекции. */
         String shown() { return shown(null); }
@@ -155,6 +157,9 @@ final class Lib {
                 it.fav = o.optBoolean("fav", false);
                 it.kept = o.optBoolean("kept", true);
                 it.origin = o.optString("origin", "");
+                it.folder = o.optString("folder","");
+                it.previous = o.optString("previous","");
+                it.ready = o.optBoolean("ready",false);
                 it.scene = o.optString("scene", "");
                 // The old waves and the newer loop once shared an ID. Keep both
                 // addressable without changing any saved file or active library ID.
@@ -186,6 +191,9 @@ final class Lib {
                 if (!it.kept) o.put("kept", false);
                 if (!it.origin.isEmpty()) o.put("origin", it.origin);
                 if (!it.scene.isEmpty()) o.put("scene", it.scene);
+                if (!it.folder.isEmpty()) o.put("folder",it.folder);
+                if (!it.previous.isEmpty()) o.put("previous",it.previous);
+                if (it.ready) o.put("ready",true);
                 arr.put(o);
             }
             File tmp = new File(root(c), "index.json.tmp");
@@ -206,7 +214,7 @@ final class Lib {
         return null;
     }
 
-    static void put(Context c, Item item) {
+    static synchronized void put(Context c, Item item) {
         List<Item> items = all(c);
         boolean found = false;
         for (int i = 0; i < items.size(); i++) {
@@ -216,7 +224,7 @@ final class Lib {
         saveAll(c, items);
     }
 
-    static void delete(Context c, String id) {
+    static synchronized void delete(Context c, String id) {
         List<Item> items = all(c);
         Item gone = null;
         for (Item it : items) if (it.id.equals(id)) gone = it;
@@ -244,8 +252,7 @@ final class Lib {
         java.util.Map<String, List<Item>> groups = new java.util.LinkedHashMap<>();
         for (Item it : items) {
             if (!it.kept) continue;
-            String g = "collection".equals(it.tag) && it.name != null && !it.name.isEmpty() ? "n:" + it.name
-                    : !it.origin.isEmpty() ? "o:" + it.origin : null;
+            String g = !it.origin.isEmpty() ? "o:" + it.origin : null;
             if (g == null) continue;
             groups.computeIfAbsent(g, x -> new ArrayList<>()).add(it);
         }
@@ -287,13 +294,21 @@ final class Lib {
         if (h.contains("," + old.id + ",")) e.putString("history", h.replace("," + old.id + ",", "," + fresh.id + ",").replaceAll("^,|,$", ""));
         e.apply();
         Item n = get(c, fresh.id);
-        if (n != null) { n.fav |= old.fav; n.kept = true; put(c, n); }
+        if (n != null) { n.fav |= old.fav; n.folder = old.folder; n.name = old.name; n.kept = true; n.previous=""; n.ready=false; put(c, n); }
         delete(c, old.id);
         Store.log(c, "обновлена версия: " + old.name);
     }
 
     /** Убрать из списка, но оставить файлы — чтобы можно было «Вернуть». */
-    static Item softDelete(Context c, String id) {
+    static synchronized void accept(Context c, Item it) {
+        if (!it.ready && it.previous.isEmpty()) return;
+        Item old=it.previous.isEmpty()?null:get(c,it.previous);
+        it.kept=true; it.ready=false; it.previous="";
+        put(c,it);
+        if (old!=null && !old.id.equals(it.id)) replace(c,old,it);
+    }
+
+    static synchronized Item softDelete(Context c, String id) {
         List<Item> items = all(c);
         Item gone = null;
         for (Item it : items) if (it.id.equals(id)) gone = it;
@@ -304,7 +319,7 @@ final class Lib {
     }
 
     /** Вернуть удалённое (файлы на месте). */
-    static void restore(Context c, Item it) {
+    static synchronized void restore(Context c, Item it) {
         List<Item> items = all(c);
         for (Item x : items) if (x.id.equals(it.id)) return;
         items.add(it);
@@ -348,6 +363,27 @@ final class Lib {
             o.put("crop", a);
         }
         return o;
+    }
+
+    // Editing state travels between Android screens without changing active slots.
+    static void draft(android.os.Bundle b,Item item) {
+        try {
+            for(String role:new String[]{Store.COVER,Store.INNER})
+                if(item.slot(role)!=null)b.putString("draft_"+role,slotTo(item.slot(role)).toString());
+        } catch(Exception ignored){}
+    }
+    static void restoreDraft(android.os.Bundle b,Item item){
+        if(b==null||item==null)return;
+        for(String role:new String[]{Store.COVER,Store.INNER})try{
+            String json=b.getString("draft_"+role);
+            if(json!=null)item.setSlot(role,slotFrom(new JSONObject(json)));
+        }catch(Exception ignored){}
+    }
+    static android.content.Intent preview(Context c,Item it){
+        android.content.Intent x=new android.content.Intent(c,PreviewActivity.class);
+        android.os.Bundle b=new android.os.Bundle();
+        draft(b,it);
+        return x.putExtras(b).putExtra("item",it.id);
     }
 
     // ---------- импорт ----------

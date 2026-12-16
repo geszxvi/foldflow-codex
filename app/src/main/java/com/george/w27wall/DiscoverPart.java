@@ -62,18 +62,7 @@ abstract class DiscoverPart extends ScreensPart {
     }
 
     /** Те же правила, что у Store.next, но без смены — только узнать, что будет дальше. */
-    Lib.Item peekNext() {
-        List<Lib.Item> all = Lib.all(this);
-        if (all.size() < 2) return null;
-        String cur = prefs.getString(Store.activeKey(Store.INNER), prefs.getString(Store.activeKey(Store.COVER), null));
-        int i = 0;
-        for (int k = 0; k < all.size(); k++) if (all.get(k).id.equals(cur)) i = k;
-        for (int step = 1; step <= all.size(); step++) {
-            Lib.Item it = all.get((i + step) % all.size());
-            if (it.pair() || step == all.size()) return it;
-        }
-        return null;
-    }
+    Lib.Item peekNext() {return Store.upcoming(this);}
 
     // ---------- «Экраны»: недавние и «Удиви меня» ----------
 

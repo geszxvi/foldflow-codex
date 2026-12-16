@@ -56,11 +56,29 @@ public class ApplyActivity extends Activity {
         if (item.inner == null) { item.inner = Smart.slotFor(this, item, item.base, Store.INNER); changed = true; }
         // Сохраняем, только если что-то действительно дополнили: просто открыть обои — не повод
         // переписывать библиотеку и будить живые обои
-        if (changed) Lib.put(this, item);
+        Lib.restoreDraft(state,item);
+        if(state!=null){
+            built=true;sel=state.getInt("focus",0);target=state.getString("target",target);
+            on[0]=state.getBoolean("cover",on[0]);on[1]=state.getBoolean("inner",on[1]);
+            showIcons=state.getBoolean("icons",showIcons);darkText=state.getBoolean("dark",darkText);
+            toneTouched=state.getBoolean("manual",toneTouched);
+        }
         Store.log(this, "открыты обои «" + item.name + "»" + (changed ? " (дополнены)" : ""));
         setResult(RESULT_CANCELED, new Intent().putExtra("item", item.id).putExtra("fresh", fresh));
         lastDpi = getResources().getConfiguration().densityDpi;
         buildUi();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle b){
+        super.onSaveInstanceState(b);if(item==null)return;
+        Lib.draft(b,item);b.putInt("focus",sel);b.putString("target",target);
+        b.putBoolean("cover",on[0]);b.putBoolean("inner",on[1]);
+        b.putBoolean("icons",showIcons);b.putBoolean("dark",darkText);b.putBoolean("manual",toneTouched);
+    }
+    private void saveMetadata(){
+        Lib.Item saved=Lib.get(this,item.id);
+        if(saved==null)return;
+        saved.name=item.name;saved.fav=item.fav;saved.kept=item.kept;Lib.put(this,saved);
     }
 
     private boolean built;
@@ -132,14 +150,12 @@ public class ApplyActivity extends Activity {
             favI[0] = acts.add(item.fav ? R.drawable.ic_heart_on : R.drawable.ic_heart, L.t("Избранное"), () -> {
                 item.fav = !item.fav;
                 if (item.fav) item.kept = true;
-                Lib.put(this, item);
+                saveMetadata();
                 acts.setIcon(favI[0], item.fav ? R.drawable.ic_heart_on : R.drawable.ic_heart);
             });
             acts.add(R.drawable.ic_edit, L.t("Переименовать"), () -> rename(ttl));
             acts.add(R.drawable.ic_play, L.t("Предпросмотр"), () -> {
-                Intent i = new Intent(this, PreviewActivity.class);
-                i.putExtra("item", item.id);
-                startActivity(i);
+                startActivity(Lib.preview(this,item));
             });
             acts.add(R.drawable.ic_share, L.t("Поделиться"), () -> Share.pair(this, item));
         }
@@ -175,7 +191,7 @@ public class ApplyActivity extends Activity {
         String hereS = Store.screenFor(getDisplay());
         int only = Store.INNER.equals(hereS) ? 1 : 0;
         if (single) { on[0] = only == 0; on[1] = only == 1; }
-        int reserve = Glass.dp(this, 90)                                   // системные панели
+        int reserve = Glass.dp(this, item.cover!=null&&item.cover.video()?136:90)                                   // системные панели
                 + Glass.dp(this, 12 + 52)                                  // шапка
                 + (narrow ? Glass.dp(this, 10 + 44) : 0)                   // название строкой ниже
                 + Glass.dp(this, 14 + 26)                                  // подписи экранов
@@ -344,6 +360,14 @@ public class ApplyActivity extends Activity {
         LinearLayout go = Glass.orbPill(this, R.drawable.ic_check, L.t("Применить"), true, narrow);
         go.setOnClickListener(v -> finishApply());
         goRow.addView(go, new LinearLayout.LayoutParams(-2, -2));
+        if(item.cover!=null&&item.cover.video()){
+            TextView preview=Filters.chip(this,single?L.t("Предпросмотр"):L.t("Посмотреть переход"));
+            preview.setOnClickListener(v->{
+                stopPreview();startActivity(Lib.preview(this,item).putExtra("sequence",!single).putExtra("icons",showIcons));
+            });
+            LinearLayout.LayoutParams opt=new LinearLayout.LayoutParams(-2,-2);
+            opt.gravity=Gravity.CENTER;opt.topMargin=Glass.dp(this,10);col.addView(preview,opt);
+        }
         col.addView(goRow, lp(16));
 
         setContentView(root);
@@ -402,7 +426,7 @@ public class ApplyActivity extends Activity {
         TextView ok = Glass.pill(this, L.t("Сохранить"), true);
         ok.setOnClickListener(v -> {
             String n = et.getText().toString().trim();
-            if (!n.isEmpty()) { item.name = n; item.kept = true; Lib.put(this, item); title.setText(n); }
+            if (!n.isEmpty()) { item.name = n; item.kept = true; saveMetadata(); title.setText(n); }
             d.dismiss();
         });
         box.addView(ok, lp(14));
@@ -521,7 +545,7 @@ public class ApplyActivity extends Activity {
 
     /** «Оживить»: короткий ролик из картинки, который заканчивается на ней же. */
     private void askLiving(int i) {
-        Glass.sheet(this, L.t("Оживить картинку"), L.t("При раскрытии картинка оживёт и остановится на исходном кадре, как фирменные живые обои."),
+        Glass.sheet(this, L.t("Оживить картинку"), Store.foldable(this)?L.t("При раскрытии картинка оживёт и остановится на исходном кадре, как фирменные живые обои."):L.t("Картинка оживёт и плавно остановится."),
                 new String[]{Living.EFFECT_L[0], Living.EFFECT_L[1], Living.EFFECT_L[2], Living.EFFECT_L[3], L.t("Отмена")}, k -> {
                     if (k < 4) makeLiving(i, k);
                 });
@@ -554,7 +578,6 @@ public class ApplyActivity extends Activity {
                 Lib.Slot v;
                 try (java.io.InputStream in = new java.io.FileInputStream(out)) { v = Lib.importStream(this, item, in, true, "mp4"); }
                 item.setSlot(screen, v);
-                Lib.put(this, item);
             } catch (Throwable e) { err = e.getClass().getSimpleName() + ": " + e.getMessage(); Store.log(this, L.t("оживить: ") + err); }
             out.delete();
             String fe = err;
@@ -613,7 +636,6 @@ public class ApplyActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     item.setSlot(screen, made);
-                    Lib.put(this, item);
                     refreshAll();
                 });
             });
@@ -625,7 +647,6 @@ public class ApplyActivity extends Activity {
             try {
                 Lib.Slot made = Lib.companion(this, item, item.base, screen);
                 item.setSlot(screen, made);
-                Lib.put(this, item);
             } catch (Throwable e) { err = e.getClass().getSimpleName(); Store.log(this, L.t("целиком: ") + e); }
             String fe = err;
             runOnUiThread(() -> {
@@ -640,7 +661,8 @@ public class ApplyActivity extends Activity {
     private void crop(int i) {
         Intent x = new Intent(this, CropActivity.class);
         x.putExtra("item", item.id);
-        x.putExtra("screens", new String[]{SCREENS[i]});
+        x.putExtra("screens", new String[]{SCREENS[i]}).putExtra("draft",true);
+        Bundle data=new Bundle();Lib.draft(data,item);x.putExtras(data);
         startActivityForResult(x, REQ_CROP);
     }
 
@@ -648,8 +670,7 @@ public class ApplyActivity extends Activity {
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == REQ_CROP) {
-            Lib.Item fresh = Lib.get(this, item.id);
-            if (fresh != null) item = fresh;
+            if(res==RESULT_OK&&data!=null)Lib.restoreDraft(data.getExtras(),item);
             refreshAll();
         }
     }
@@ -668,6 +689,8 @@ public class ApplyActivity extends Activity {
         java.util.List<String> sc = new java.util.ArrayList<>();
         for (int i = 0; i < 2; i++) if (on[i]) sc.add(SCREENS[i]);
         done = true;
+        item.kept=true;
+        Lib.put(this,item);
         setResult(RESULT_OK, new Intent().putExtra("item", item.id).putExtra("screens", sc.toArray(new String[0]))
                 .putExtra("target", target).putExtra("tone_light", darkText));
         finish();

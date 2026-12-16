@@ -64,6 +64,13 @@ abstract class ScreensPart extends HostBase {
     void buildScreens(LinearLayout col) {
         boolean single = !Store.foldable(this);
         boolean hereOk = installed(here), otherOk = single || installed(Store.other(here));
+        if (prefs.getString(Store.activeKey(here),null)==null) {
+            TextView get=Glass.pill(this,L.t("Выбрать из Fold Flow"),true);
+            get.setOnClickListener(v->{switchTab("catalog"); if(catalogPane!=null)catalogPane.selectTab(8);});
+            col.addView(get,lp(14));
+        }
+        String pause=Store.savingReason(this,prefs);
+        if(pause!=null)col.addView(Glass.text(this,L.t("Анимация на паузе · ")+pause,13,Glass.TEXT_2,false),lp(10));
         if (!hereOk || !otherOk) {
             LinearLayout inst = Glass.card(this);
             inst.addView(caps(L.t("УСТАНОВКА")));
@@ -73,7 +80,7 @@ abstract class ScreensPart extends HostBase {
             if (single) {
                 msg = L.t("Поставьте живые обои один раз — дальше приложение само меняет их и эффекты.");
             } else if (!hereOk) {
-                msg = L.t("Один раз для каждого экрана. Сначала этот, затем — когда вы ")
+                msg = otherOk?L.t("Осталось настроить этот экран."):L.t("Один раз для каждого экрана. Сначала этот, затем — когда вы ")
                         + (Store.INNER.equals(here) ? L.t("закроете") : L.t("раскроете")) + L.t(" телефон — второй откроется сам.");
             } else {
                 msg = L.t("Этот экран готов. ") + (Store.INNER.equals(here) ? L.t("Закройте") : L.t("Раскройте"))
@@ -96,7 +103,7 @@ abstract class ScreensPart extends HostBase {
         if (hereOk && otherOk && !Store.lockIsOurs(this)) {
             LinearLayout lk = Glass.card(this);
             lk.addView(caps(L.t("ЭКРАН БЛОКИРОВКИ")));
-            TextView m = Glass.text(this, L.t("На блокировке сейчас другие обои. Установите Fold Flow 2 ещё раз и выберите «Главный экран и экран блокировки»."), 14, Glass.TEXT_2, false);
+            TextView m = Glass.text(this, L.t("Рабочий стол · Fold Flow. На блокировке другие обои."), 14, Glass.TEXT_2, false);
             m.setLineSpacing(0, 1.2f);
             m.setPadding(0, dp(6), 0, 0);
             lk.addView(m);
@@ -119,7 +126,9 @@ abstract class ScreensPart extends HostBase {
     /** Компактное состояние в правом верхнем углу; подробности — по нажатию. */
     View statusChip() {
         boolean lockOk = Store.lockIsOurs(this);
-        boolean ok = (Store.foldable(this) ? installed(Store.COVER) && installed(Store.INNER) : installed(here)) && lockOk;
+        boolean ok = installed(here)&&(!Store.foldable(this)||installed(Store.other(here)));
+        String state=ok?(lockOk?L.t("Работают"):L.t("Рабочий стол")):
+            Store.foldable(this)&&(installed(Store.COVER)||installed(Store.INNER))?"1 / 2":L.t("Не установлены");
         LinearLayout c = new LinearLayout(this);
         c.setGravity(Gravity.CENTER_VERTICAL);
         c.setPadding(dp(12), dp(7), dp(14), dp(7));
@@ -130,7 +139,7 @@ abstract class ScreensPart extends HostBase {
         if (ok) g.setColor(0xFFFFFFFF); else { g.setColor(0x00000000); g.setStroke(dp(1.5f), 0xFFFFFFFF); }
         dot.setBackground(g);
         c.addView(dot, new LinearLayout.LayoutParams(dp(7), dp(7)));
-        TextView t = Glass.text(this, ok ? L.t("Работают") : !lockOk && installed(here) ? L.t("Блокировка: не наши") : L.t("Не установлены"), 12, Glass.WHITE, false);
+        TextView t = Glass.text(this, state, 12, Glass.WHITE, false);
         t.setPadding(dp(7), 0, 0, 0);
         c.addView(t);
         c.setClickable(true);
@@ -143,7 +152,7 @@ abstract class ScreensPart extends HostBase {
                     : L.t("Внешний: ") + (installed(Store.COVER) ? L.t("работают") : L.t("не установлены"))
                     + L.t("\nВнутренний: ") + (installed(Store.INNER) ? L.t("работают") : L.t("не установлены"))
                     + (lockOk ? "" : L.t("\nЭкран блокировки: стоят другие обои"));
-            if (!lockOk) { askLockReinstall(); return; }
+            if(ok&&Store.foldable(this)&&!lockOk)inst+=L.t("\nЭкран блокировки: стоят другие обои");
             Glass.sheet(this, L.t("Состояние"), inst + L.t("\n\nАнимация: ") + animationSummary().toLowerCase()
                             + L.t("\nЭффекты: ") + effectsSummary().toLowerCase(),
                     new String[]{L.t("Анимация"), L.t("Эффекты"), L.t("Закрыть")}, i -> {
@@ -304,11 +313,11 @@ abstract class ScreensPart extends HostBase {
      * «Раскрытие» как у настоящего Fold: экран сменяется моделью сложенного телефона с обоями внешнего экрана,
      * затем передняя половина поворачивается на петле, раскрывая внутренний экран, и играет его анимация.
      */
-    void playUnfold(FrameLayout root, View frame, LiveShot shot, int fw, int fh, int topH) {
+    void playUnfold(FrameLayout root, View frame, LiveShot shot, int fw, int fh, int topH, Lib.Item draft) {
         if (unfolding) return;
         unfolding = true;
-        Lib.Item ci = Lib.get(this, prefs.getString(Store.activeKey(Store.COVER), null));
-        Lib.Item ii = Lib.get(this, prefs.getString(Store.activeKey(Store.INNER), null));
+        Lib.Item ci = draft!=null&&draft.cover!=null?draft:Lib.get(this, prefs.getString(Store.activeKey(Store.COVER), null));
+        Lib.Item ii = draft!=null?draft:Lib.get(this, prefs.getString(Store.activeKey(Store.INNER), null));
         // Слой поверх обоев (время, значки, затемнение) снимаем сейчас — в модели телефона он будет сразу,
         // а не «доезжать» отдельным кадром после раскрытия
         android.graphics.Bitmap over = null;
@@ -654,12 +663,19 @@ abstract class ScreensPart extends HostBase {
         fl.topMargin = topH;
         root.addView(frame, fl);
 
-        boolean[] lockView = {mockLock};
+        final Lib.Item[] trial={null};
+        final float[] values=Store.adjust(prefs);
+        final boolean[] dirty={false};
+        TextView use=Filters.chip(this,L.t("Применить"));
+        use.setVisibility(View.GONE);
+        boolean[] lockView = {mockLock && prefs.contains(Store.lockKey(screen))};
         Runnable bind = () -> {
             String lockId = prefs.getString(Store.lockKey(screen), null);
             Lib.Item it = Lib.get(this, lockView[0] && lockId != null ? lockId : prefs.getString(Store.activeKey(screen), null));
+            if(trial[0]!=null)it=trial[0];
             shot.bind(it, it == null ? null : it.slot(screen), screen);
             shot.applyFx(prefs, prefs.getBoolean("mock_icons", false) && !lockView[0]);
+            shot.setAdjust(values.clone());
         };
         bind.run();
         shot.setGestures(new LiveShot.Gestures() {
@@ -677,6 +693,27 @@ abstract class ScreensPart extends HostBase {
         TextView title = Glass.text(this, Store.title(screen), 15, Glass.WHITE, false);
         title.setPadding(dp(12), 0, 0, 0);
         top.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+        top.addView(use);
+        use.setOnClickListener(v->{
+            if(dirty[0]){
+                SharedPreferences.Editor ed=prefs.edit();
+                for(int i=0;i<values.length;i++)ed.putInt(Store.ADJ_KEYS[i],Math.round(values[i]*100));
+                ed.apply();
+            }
+            Lib.Item picked=trial[0];d.dismiss();
+            if(picked!=null){
+                String target=lockView[0]?"lock":prefs.contains(Store.lockKey(screen))?"home":"both";
+                if(picked.pair()&&Store.foldable(this)&&!lockView[0]){
+                    Glass.sheet(this,picked.shown(this),null,new String[]{
+                        Store.INNER.equals(screen)?L.t("Только внутренний"):L.t("Только внешний"),
+                        L.t("Применить пару"),L.t("Отмена")},choice->{
+                        if(choice==0)applyTo(picked,target,screen);
+                        else if(choice==1)apply(picked,Store.COVER,Store.INNER);
+                    });
+                }else applyTo(picked,target,screen);
+            }
+            refreshMockFx();
+        });
         if (prefs.getString(Store.lockKey(screen), null) != null) {
             TextView lk = Filters.chip(this, lockView[0] ? L.t("Блокировка") : L.t("Рабочий стол"));
             Filters.setOn(this, lk, lockView[0]);
@@ -726,13 +763,13 @@ abstract class ScreensPart extends HostBase {
         Glass.Slider adjSl = new Glass.Slider(this, 50);
         adjSl.centered = true;
         java.util.function.IntFunction<String> fmt = v -> v == 0 ? "0" : (v > 0 ? "+" + v : String.valueOf(v));
-        Runnable push = () -> { shot.setAdjust(Store.adjust(prefs)); };
+        Runnable push = () -> shot.setAdjust(values.clone());
         float wDp = getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density;
         int slotDp = Math.max(30, Math.min(40, (int) ((wDp - 62) / an.length)));   // все 9 инструментов помещаются без прокрутки
         Glass.IconBar tools = new Glass.IconBar(this, slotDp);
         int[] ti = new int[an.length];
         Runnable showCur = () -> {
-            int v = prefs.getInt(Store.ADJ_KEYS[cur[0]], 0);
+            int v = Math.round(values[cur[0]]*100);
             adjName.setText(an[cur[0]]);
             adjVal.setText(fmt.apply(v));
             adjSl.setValue(v / 2 + 50);
@@ -757,7 +794,7 @@ abstract class ScreensPart extends HostBase {
 
         adjSl.setListener((v, done) -> {
             int val = (v - 50) * 2;
-            prefs.edit().putInt(Store.ADJ_KEYS[cur[0]], val).apply();
+            values[cur[0]]=val/100f;dirty[0]=true;use.setVisibility(View.VISIBLE);
             adjVal.setText(fmt.apply(val));
             push.run();
             if (done) refreshMockFx();
@@ -769,7 +806,7 @@ abstract class ScreensPart extends HostBase {
             @Override public void onClick(View v) {
                 long now = android.os.SystemClock.uptimeMillis();
                 if (now - last < 350) {
-                    prefs.edit().putInt(Store.ADJ_KEYS[cur[0]], 0).apply();
+                    values[cur[0]]=0;dirty[0]=true;use.setVisibility(View.VISIBLE);
                     showCur.run();
                     push.run();
                     refreshMockFx();
@@ -778,9 +815,7 @@ abstract class ScreensPart extends HostBase {
             }
         });
         resetAll.setOnClickListener(v -> {
-            android.content.SharedPreferences.Editor e = prefs.edit();
-            for (String k2 : Store.ADJ_KEYS) e.putInt(k2, 0);
-            e.apply();
+            java.util.Arrays.fill(values,0f);dirty[0]=true;use.setVisibility(View.VISIBLE);
             showCur.run();
             push.run();
             refreshMockFx();
@@ -878,12 +913,12 @@ abstract class ScreensPart extends HostBase {
         root.addView(tip, tipl);
 
         play.setOnClickListener(v -> shot.play());
-        if (unfold != null) { final int ufw = fw, ufh = fh; unfold.setOnClickListener(v -> playUnfold(root, frame, shot, ufw, ufh, topH)); }
+        if (unfold != null) { final int ufw = fw, ufh = fh; unfold.setOnClickListener(v -> playUnfold(root, frame, shot, ufw, ufh, topH, trial[0])); }
         icons.setOnClickListener(v -> {
             boolean on = !prefs.getBoolean("mock_icons", false);
             prefs.edit().putBoolean("mock_icons", on).apply();
             lit.accept(icons, on);
-            shot.applyFx(prefs, on && !lockView[0]);
+            shot.applyFx(prefs, on && !lockView[0]);shot.setAdjust(values.clone());
             refreshMockFx();
         });
         boolean[] toneOpen = {false};
@@ -942,8 +977,17 @@ abstract class ScreensPart extends HostBase {
                         } else if (i == 3) { d.dismiss(); switchTabTo("settings", "effects"); }
                     });
         });
-        prev.setOnClickListener(v -> { stepWallpaper(-1); bind.run(); shot.postDelayed(shot::play, 250); });
-        next.setOnClickListener(v -> { stepWallpaper(1); bind.run(); shot.postDelayed(shot::play, 250); });
+        java.util.function.IntConsumer browse=dir->{
+            String id=trial[0]!=null?trial[0].id:prefs.getString(lockView[0]?Store.lockKey(screen):Store.activeKey(screen),null);
+            Lib.Item picked=stepWallpaper(dir,screen,id);
+            if(picked==null)return;
+            trial[0]=picked;
+            title.setText(picked.shown(this));title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            use.setVisibility(View.VISIBLE);
+            bind.run();shot.postDelayed(shot::play,250);
+        };
+        prev.setOnClickListener(v->browse.accept(-1));
+        next.setOnClickListener(v->browse.accept(1));
 
         d.setContentView(root);
         if (d.getWindow() != null) {
@@ -965,31 +1009,15 @@ abstract class ScreensPart extends HostBase {
     }
 
     /** ‹ › — следующие/предыдущие обои: сначала история, потом остальные из «Моих обоев». */
-    void stepWallpaper(int dir) {
-        java.util.List<Lib.Item> lib = Lib.all(this);
-        java.util.List<Lib.Item> order = new java.util.ArrayList<>();
-        for (String id : Store.history(this)) for (Lib.Item x : lib) if (x.id.equals(id) && x.kept && (x.cover != null || x.inner != null)) order.add(x);
-        java.util.List<Lib.Item> rest = new java.util.ArrayList<>();
-        for (Lib.Item x : lib) if (x.kept && (x.cover != null || x.inner != null) && !order.contains(x)) rest.add(x);
-        rest.sort((a, b) -> Long.compare(b.created, a.created));
-        // порядок не должен «прыгать» после каждой смены — держим его стабильным
-        if (stepOrder == null || stepOrder.size() != order.size() + rest.size()) {
-            stepOrder = new java.util.ArrayList<>();
-            for (Lib.Item x : order) stepOrder.add(x.id);
-            for (Lib.Item x : rest) stepOrder.add(x.id);
-        }
-        if (stepOrder.size() < 2) { Toast.makeText(this, L.t("Добавьте ещё обои"), Toast.LENGTH_SHORT).show(); return; }
-        String cur = prefs.getString(Store.activeKey(Store.INNER.equals(here) ? Store.INNER : Store.COVER), null);
-        int i = Math.max(0, stepOrder.indexOf(cur));
-        int n = stepOrder.size();
-        Lib.Item to = null;
-        for (int k = 1; k <= n && to == null; k++) to = Lib.get(this, stepOrder.get(((i + dir * k) % n + n) % n));
-        if (to == null) return;
-        if (to.pair()) apply(to, Store.COVER, Store.INNER);
-        else apply(to, to.cover != null ? Store.COVER : Store.INNER);
+    private Lib.Item stepWallpaper(int dir,String screen,String id){
+        List<Lib.Item> list=new java.util.ArrayList<>();
+        for(Lib.Item it:Lib.all(this))if(it.kept&&it.slot(screen)!=null&&!Collection.otherVariant(this,it))list.add(it);
+        if(list.isEmpty()){ Toast.makeText(this,L.t("Добавьте ещё обои"),Toast.LENGTH_SHORT).show();return null; }
+        int index=-1;
+        for(int i=0;i<list.size();i++)if(list.get(i).id.equals(id))index=i;
+        if(index==0&&list.size()==1){Toast.makeText(this,L.t("Добавьте ещё обои"),Toast.LENGTH_SHORT).show();return null;}
+        return list.get(index<0?0:Math.floorMod(index+dir,list.size()));
     }
-
-    java.util.List<String> stepOrder;
 
     final View[] mockFrames = new View[2];
 

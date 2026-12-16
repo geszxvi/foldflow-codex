@@ -191,7 +191,7 @@ abstract class SettingsPart extends LibraryPart {
         String mode = Store.always(this, prefs) ? L.t("При каждом показе") : L.t("При раскрытии");
         String hold = "middle".equals(prefs.getString(Store.KEY_HOLD, "end")) ? L.t("середина") : L.t("конец");
         String sp = prefs.getString(Store.KEY_SPEED, "1").replace('.', ',') + "×";
-        return mode + " · " + hold + " · " + sp + (prefs.getBoolean(Store.FX_REVERSE, false) ? L.t(" · обратная") : "");
+        return mode + " · " + hold + " · " + sp + (Store.foldable(this)&&prefs.getBoolean(Store.FX_REVERSE, false) ? L.t(" · обратная") : "");
     }
 
     String systemSummary() {
@@ -220,7 +220,15 @@ abstract class SettingsPart extends LibraryPart {
 
     // ----- подстраница «Анимация» -----
 
+    String effectFocus;
     void buildAnimationPage(LinearLayout col) {
+        Lib.Item current=Lib.get(this,prefs.getString(Store.activeKey(here),null));
+        String state=animationSummary();
+        String paused=Store.savingReason(this,prefs);
+        if(paused!=null)state+="\n"+L.t("Анимация на паузе · ")+paused;
+        if(current!=null&&"collection".equals(current.tag)&&Store.foldable(this))
+            state+="\n"+L.t("У пары из коллекции своё закрытие. Обратный режим к ней не применяется.");
+        col.addView(Glass.text(this,state,14,Glass.TEXT_2,false),lp(12));
         TextView play = Glass.pill(this, L.t("Проиграть анимацию"), true);
         play.setOnClickListener(v -> {
             // обои сами проиграют анимацию, как только снова станут видны — сворачиваем приложение на рабочий стол
@@ -260,7 +268,7 @@ abstract class SettingsPart extends LibraryPart {
         col.addView(featureCard(L.t("При разблокировке"),
                 L.t("Анимация играет ещё и в момент разблокировки — когда с экрана блокировки попадаете на рабочий стол."),
                 Store.FX_UNLOCK, null, null), lp(12));
-        if (prefs.getBoolean(Store.FX_REVERSE, false)) {
+        if (fold && prefs.getBoolean(Store.FX_REVERSE, false)) {
             TextView st = Glass.text(this, Reverser.status(), 12, Glass.TEXT_2, false);
             st.setPadding(dp(6), dp(10), dp(6), 0);
             col.addView(st);
@@ -287,7 +295,10 @@ abstract class SettingsPart extends LibraryPart {
     void buildEffectsPage(LinearLayout col) {
         fxDotsPaint = null;
         // Живой макет рабочего стола — сразу видно затемнение и рябь
-        float aspect = Store.aspect(this, here);
+        boolean separate=Store.foldable(this)&&FxPrefs.split(prefs);
+        if(!separate)effectFocus=null;
+        String focus=effectFocus==null?here:effectFocus;
+        float aspect = Store.aspect(this, focus);
         boolean wide = Store.INNER.equals(here);
         // Макет занимает всё свободное место и стоит на месте: снаружи — сверху, внутри — слева
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
@@ -309,11 +320,11 @@ abstract class SettingsPart extends LibraryPart {
             p.setTapSparksEnabled(prefs.getBoolean(Store.FX_TAPSPARK, false));
             p.setGlare(prefs.getBoolean(Store.FX_GLARE, false), prefs.getInt(Store.FX_GLARE_LEVEL, 50));
         });
-        Lib.Item act = Lib.get(this, prefs.getString(Store.activeKey(here), null));
-        Lib.Slot actSlot = act == null ? null : act.slot(here);
+        Lib.Item act = Lib.get(this, prefs.getString(Store.activeKey(focus), null));
+        Lib.Slot actSlot = act == null ? null : act.slot(focus);
         if (actSlot != null) {
             Bg.run(() -> {
-                Bitmap b = Lib.preview(this, act, actSlot, here, 1400);
+                Bitmap b = Lib.preview(this, act, actSlot, focus, 1400);
                 if (b != null) runOnUiThread(() -> fxEach(p -> p.setWallpaper(b)));
             });
         }
@@ -334,13 +345,15 @@ abstract class SettingsPart extends LibraryPart {
         };
         updHint.run();
         pv.addView(hint);
-        if (FxPrefs.split(prefs)) {
-            TextView who = Glass.text(this, Store.INNER.equals(here) ? L.t("ЭФФЕКТЫ ВНУТРЕННЕГО ЭКРАНА") : L.t("ЭФФЕКТЫ ВНЕШНЕГО ЭКРАНА"),
-                    10, Glass.TEXT_3, false);
-            who.setLetterSpacing(0.16f);
-            who.setGravity(Gravity.CENTER);
-            who.setPadding(0, dp(4), 0, 0);
-            pv.addView(who);
+        if (separate) {
+            LinearLayout pick=new LinearLayout(this);
+            pick.setGravity(Gravity.CENTER);
+            for(String role:new String[]{Store.COVER,Store.INNER}){
+                TextView chip=Filters.chip(this,Store.title(role));Filters.setOn(this,chip,role.equals(focus));
+                chip.setOnClickListener(v->{effectFocus=role;build();});
+                pick.addView(chip);
+            }
+            pv.addView(pick,0);
         }
         fxBig = pv;
         java.util.List<Fx> fx = new java.util.ArrayList<>();
@@ -840,6 +853,7 @@ abstract class SettingsPart extends LibraryPart {
     // ----- подстраница «Система» -----
 
     void buildSystemPage(LinearLayout col) {
+        col.addView(caps(L.t("СИСТЕМА")),lp(16));
         // Кнопка в шторке
         LinearLayout tile = Glass.card(this);
         tile.addView(Glass.text(this, L.t("Кнопка в шторке"), 16, Glass.WHITE, false));
@@ -853,14 +867,14 @@ abstract class SettingsPart extends LibraryPart {
         tile.addView(add, lp(14));
         col.addView(tile, lp(20));
 
-        col.addView(featureCard(L.t("Разные эффекты на экранах"),
-                L.t("Эффекты настраиваются отдельно для внешнего и внутреннего экрана — для того, на котором открыто приложение. ")
+        if(Store.foldable(this))col.addView(featureCard(L.t("Разные эффекты на экранах"),
+                L.t("Выберите внешний или внутренний экран в разделе «Эффекты». ")
                         + L.t("Например, искры только на внутреннем."),
                 FxPrefs.SPLIT, false, on -> FxPrefs.setSplit(prefs, on), null), lp(16));
 
         // Место на телефоне
         LinearLayout store = Glass.card(this);
-        store.addView(Glass.text(this, L.t("Место"), 16, Glass.WHITE, false));
+        store.addView(Glass.text(this, L.t("Память и загрузки"), 16, Glass.WHITE, false));
         store.addView(storageLine(), lp(10));
         col.addView(store, lp(16));
 
@@ -869,26 +883,53 @@ abstract class SettingsPart extends LibraryPart {
                         + L.t("Палитру выберите в «Обои и стиль» → «Цветовая палитра»."),
                 Store.SYS_COLORS, true, null, null), lp(12));
 
+        col.addView(caps(L.t("СМЕНА ОБОЕВ")),lp(18));
         LinearLayout rot = new LinearLayout(this);
+        TextView summary=Glass.text(this,"",13,Glass.TEXT_2,false);
+        Runnable paint=()->{
+            Lib.Item item=Store.upcoming(this);
+            long due=prefs.getLong(Store.KEY_ROTATED_AT,System.currentTimeMillis())+
+                Long.parseLong(prefs.getString(Store.SYS_ROTATE_EVERY,"24"))*3600000L;
+            String folder=prefs.getString("sys_folder","");
+            summary.setText((folder.isEmpty()?"":folder+" · ")+(item==null?
+                (prefs.getBoolean(Store.SYS_ROTATE_FAV,false)?L.t("Добавьте обои в избранное"):L.t("Добавьте ещё обои")):
+                L.t("Дальше: ")+item.shown(this)+" · "+android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date(due))));
+        };
         rot.setOrientation(LinearLayout.VERTICAL);
         rot.addView(Glass.text(this, L.t("Как часто"), 13, Glass.WHITE, false));
         rot.addView(Glass.spacer(this, 6));
         rot.addView(segmentedN(Store.SYS_ROTATE_EVERY, new String[]{"1", "6", "24"},
-                new String[]{L.t("Каждый час"), L.t("Каждые 6 ч"), L.t("Раз в день")}, "24"));
+                new String[]{L.t("Каждый час"), L.t("Каждые 6 ч"), L.t("Раз в день")}, "24",v->summary.post(paint)));
         rot.addView(Glass.spacer(this, 12));
         rot.addView(Glass.text(this, L.t("Из каких обоев"), 13, Glass.WHITE, false));
         rot.addView(Glass.spacer(this, 6));
         rot.addView(segmentedN("sys_rotate_fav_s", new String[]{"all", "fav"}, new String[]{L.t("Все"), L.t("Только избранные")}, "all",
-                v -> prefs.edit().putBoolean(Store.SYS_ROTATE_FAV, "fav".equals(v)).apply()));
+                v -> {prefs.edit().remove("sys_folder").putBoolean(Store.SYS_ROTATE_FAV, "fav".equals(v)).apply();paint.run();}));
+        if(!folders().isEmpty()){
+            TextView folder=Filters.chip(this,L.t("Выбрать папку"));
+            folder.setOnClickListener(v->{
+                java.util.List<String> names=new java.util.ArrayList<>(folders());
+                names.add(L.t("Все"));
+                Glass.sheet(this,L.t("Выбрать папку"),null,names.toArray(new String[0]),i->{
+                    if(i>=0&&i<names.size()){
+                        prefs.edit().putString("sys_folder",i==names.size()-1?"":names.get(i))
+                            .putBoolean(Store.SYS_ROTATE_FAV,false).putString("sys_rotate_fav_s","all").apply();
+                        build();
+                    }
+                });
+            });
+            rot.addView(folder,lp(10));
+        }
+        rot.addView(summary,lp(12));paint.run();
         TextView now = Glass.pill(this, L.t("Сменить сейчас"), false);
         now.setOnClickListener(v -> {
-            Lib.Item it = Store.next(this);
+            Lib.Item it = Store.next(this);paint.run();
             Toast.makeText(this, it != null ? L.t("Поставлены «") + it.shown(this) + "»" : L.t("В «Моих обоях» пусто"), Toast.LENGTH_SHORT).show();
         });
         rot.addView(now, lp(12));
         col.addView(featureCard(L.t("Смена обоев по расписанию"),
                 L.t("Обои сами меняются на следующие из «Моих обоев» — в первую очередь пары, чтобы оба экрана менялись вместе."),
-                Store.SYS_ROTATE, on -> { if (on) prefs.edit().putLong(Store.KEY_ROTATED_AT, System.currentTimeMillis()).apply(); }, rot), lp(12));
+                Store.SYS_ROTATE, on -> { if (on) prefs.edit().putLong(Store.KEY_ROTATED_AT, System.currentTimeMillis()).apply();paint.run(); }, rot), lp(12));
 
         col.addView(featureCard(L.t("Экономия заряда"),
                 L.t("В режиме энергосбережения или когда заряда меньше 20% обои не проигрывают анимацию и искры — сразу показывают финальный кадр."),

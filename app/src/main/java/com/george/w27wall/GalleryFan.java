@@ -55,6 +55,7 @@ final class GalleryFan extends FrameLayout {
                 return true;
             }
             @Override public void onLongPress(MotionEvent e) {
+                if(!Store.foldable(getContext()))return;
                 int hit = hitCard(e.getX());
                 if (hit < 0 || uris.get(hit) == null) return;
                 performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
