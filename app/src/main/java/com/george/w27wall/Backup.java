@@ -266,7 +266,7 @@ final class Backup {
             }catch(Exception e){
                 message=save?L.t("Не удалось сохранить копию."):transfer?L.t("Проверьте пароль и файл копии."):L.t("Не удалось прочитать файл копии.");
             }finally{
-                if(pass!=null)java.util.Arrays.fill(pass,'\\0');
+                if(pass!=null)java.util.Arrays.fill(pass,(char)0);
                 if(preview==null)deleteTree(tmp);
             }
             final Plan p=preview;
