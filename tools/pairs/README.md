@@ -105,4 +105,4 @@ python tools/pairs/checkLaunch.py cuts refs
 python /path/to/tools/pairs/teasers.py https://raw.githubusercontent.com/geszxvi/foldflow-codex-updates/main/collection /path/to/local/collection
 ```
 
-Скрипт использует FFmpeg, создаёт недостающие файлы в collection и увеличивает версию списка на единицу в output.json. Публикуйте файлы до смены collection.json. В APK их не добавляйте.
+Скрипт использует FFmpeg, создаёт недостающие файлы в collection и увеличивает версию списка на единицу в output.json. Публикуйте файлы до смены collection.json. В APK их не добавляйте. С версии списка 14 обязательны cover_preview и inner_preview. Они начинаются с первого кадра соответствующего оригинала. Плеер запускает внутренний ролик во время имитации раскрытия. Сохраняйте общее preview для версии 13.0 и непрерывное phone_preview для обычного смартфона.
