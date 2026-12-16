@@ -96,3 +96,13 @@ python tools/pairs/checkLaunch.py cuts refs
 1. Назначать уникальные ID и имена файлов. Не переиспользовать URL для других байтов. В версии списка 7 «Магнетизм» и «Резонанс» с петлёй сохраняют ID для совместимости. Поле `inner` указывает на соответствующий `_fast_inner.mp4`. Старые волны выделены в `resonance_waves_v1`.
 2. В `geszxvi/foldflow-codex-updates` сначала выложить в `collection/` три MP4 и две обложки JPG. Затем отдельным коммитом обновить `collection/collection.json`, поднять version и сохранить прежние записи. Обязательные поля видеопары — id, name, name_en, thumb, cover, inner, phone, phone_thumb. Указывать имена относительно `collection/`.
 3. Дождаться Verify published collection. Он проверяет уникальность ID и байты публичного списка и изменённых пар. Не менять beta-app.json. Никаких видео и обложек в APK. В приватный проект сохранять генераторы и документацию с `[skip ci]`, если APK не меняется.
+
+## Короткие превью и размеры загрузки
+
+С версии списка 13 у каждой видеопары есть поля `work` (постоянное имя работы), `revision` (уникальная редакция), `preview`, `phone_preview` и размеры `cover_bytes`, `inner_bytes`, `phone_bytes`. Для новой редакции меняйте id и имена файлов, сохраняйте work. Для новой работы указывайте собственный уникальный work. В отдельной рабочей папке положите подготовленный список в input.json, передайте скрипту адрес папки с роликами и, при наличии, путь к локальным исходным MP4.
+
+```
+python /path/to/tools/pairs/teasers.py https://raw.githubusercontent.com/geszxvi/foldflow-codex-updates/main/collection /path/to/local/collection
+```
+
+Скрипт использует FFmpeg, создаёт недостающие файлы в collection и увеличивает версию списка на единицу в output.json. Публикуйте файлы до смены collection.json. В APK их не добавляйте.
