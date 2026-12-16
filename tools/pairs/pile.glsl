@@ -1,0 +1,34 @@
+uniform float grow,unfold;
+uniform vec2 size;
+const float pi=3.14159265;
+vec4 cloth(vec2 p){
+    float f=unfold;
+    float g=grow;
+    vec2 q=p-vec2(-.18+.27*g+.045*f,.34-.30*g+.075*f);
+    q.x+=.12*sin(2.44*q.y+.83*g+f);
+    float r=length(q);
+    float a=atan(q.y,q.x);
+    float twist=2.83*log(.22+r)*f+f*1.6;
+    float wave=q.y*6.8+3.45*q.x+1.91*cos(3.1*q.x+q.y*2.+1.9*g)+g*3.1;
+    float spiral=4.*(a+twist)-2.5*f+.68*sin(a*2.+2.8*r);
+    float edge=sin(spiral)+.33*sin(2.*spiral+.66);
+    float roll=sin(wave)+.36*cos(wave*2.-.72);
+    float z=mix(roll,edge,smoothstep(.04,.91,f));
+    float sweep=mix(cos(wave+.21),cos(spiral),f);
+    float comb=.37*wave+.66*sin(wave);
+    float curl=a+twist+2.17;
+    vec2 nap=mix(vec2(cos(comb),sin(comb)),vec2(cos(curl),sin(curl)),f);
+    float lint=atan(nap.y,nap.x);
+    float slant=lint+.68*z+.33*sin(5.*p.x+3.*p.y+f*2.);
+    float key=.5+.5*cos(slant*2.-.5);
+    float ridge=pow(max(0.,1.-abs(z-.52)*.64),3.);
+    float shine=pow(max(0.,1.-abs(z-.72)*.59),6.)*smoothstep(-.88,.5,sweep);
+    float depth=mix(1.,.04+.96*smoothstep(.0,.32,r),f);
+    float rim=(.60+.40*key)*(.87+.13*cos(3.4*p.x-2.*p.y));
+    vec3 dye=mix(vec3(.061,.019,.19),vec3(.38,.076,.49),.5+.5*sin(p.x*3.8-p.y*1.93+2.*f));
+    vec3 col=vec3(.026,.013,.073)+dye*(.13+.61*smoothstep(-1.,.6,z));
+    col+=vec3(.44,.35,.78)*ridge*(.28+.72*key)+vec3(.47,.44,.60)*shine;
+    col+=vec3(.26,.17,.48)*pow(key,5.)*smoothstep(-1.,.41,z);
+    col*=depth*rim*(1.-.33*smoothstep(.63,1.32,r));
+    return vec4(col,slant);
+}
