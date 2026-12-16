@@ -44,6 +44,11 @@ final class Transcode {
     }
 
     private static void go(File in, File out) throws Exception {
+        segment(in,out,0,Long.MAX_VALUE);
+    }
+
+    // Both halves include the transition frame. Each file starts on its own sync sample.
+    static void segment(File in,File out,long startUs,long endUs) throws Exception {
         MediaExtractor ex = new MediaExtractor();
         ex.setDataSource(in.getAbsolutePath());
         int track = -1;
@@ -53,10 +58,11 @@ final class Transcode {
             if (f.getString(MediaFormat.KEY_MIME).startsWith("video/")) { track = i; inFmt = f; break; }
         }
         if (track < 0) { ex.release(); throw new IllegalStateException("no video"); }
-        if (inFmt.containsKey(MediaFormat.KEY_ROTATION) && inFmt.getInteger(MediaFormat.KEY_ROTATION) != 0) {
-            ex.release(); throw new IllegalStateException("rotated");          // редкость — оставляем как есть
-        }
+        int rotation=inFmt.getInteger(MediaFormat.KEY_ROTATION,0);
+        if(rotation!=0)inFmt.setInteger(MediaFormat.KEY_ROTATION,0);
         ex.selectTrack(track);
+        if(startUs>0)ex.seekTo(startUs,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+        long first=-1;
         int sw = inFmt.getInteger(MediaFormat.KEY_WIDTH), sh = inFmt.getInteger(MediaFormat.KEY_HEIGHT);
         float k = Math.min(1f, MAX_SIDE / (float) Math.max(sw, sh));
         int w = Math.max(16, Math.round(sw * k / 16f) * 16), h = Math.max(16, Math.round(sh * k / 16f) * 16);
@@ -112,6 +118,7 @@ final class Transcode {
         float[] mx = new float[16];
 
         MediaMuxer mux = new MediaMuxer(out.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+        if(rotation!=0)mux.setOrientationHint(rotation);
         int[] trackOut = {-1};
         boolean[] muxing = {false};
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo(), einfo = new MediaCodec.BufferInfo();
@@ -132,7 +139,11 @@ final class Transcode {
                 int oi = dec.dequeueOutputBuffer(info, 10_000);
                 if (oi >= 0) {
                     boolean eos = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
-                    boolean render = info.size > 0;
+                    boolean render = info.size > 0 && info.presentationTimeUs>=startUs;
+                    if(render){
+                        if(first<0)first=info.presentationTimeUs;
+                        if(info.presentationTimeUs>=endUs)eos=true;
+                    }
                     dec.releaseOutputBuffer(oi, render);
                     if (render) {
                         synchronized (lock) {
@@ -155,13 +166,14 @@ final class Transcode {
                         GLES20.glVertexAttribPointer(aUv, 2, GLES20.GL_FLOAT, false, 16, quad);
                         GLES20.glEnableVertexAttribArray(aUv);
                         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-                        EGLExt.eglPresentationTimeANDROID(dpy, surf, info.presentationTimeUs * 1000);
+                        EGLExt.eglPresentationTimeANDROID(dpy, surf, (info.presentationTimeUs-first) * 1000);
                         EGL14.eglSwapBuffers(dpy, surf);
                     }
                     drain(enc, mux, einfo, trackOut, muxing, false);
                     if (eos) { enc.signalEndOfInputStream(); decDone = true; }
                 }
             }
+            if(first<0)throw new IllegalStateException("empty segment");
             drain(enc, mux, einfo, trackOut, muxing, true);
         } finally {
             try { dec.stop(); } catch (Throwable ignored) { }

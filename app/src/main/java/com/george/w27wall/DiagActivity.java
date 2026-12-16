@@ -44,6 +44,9 @@ public class DiagActivity extends Activity {
         col.addView(head);
 
         col.addView(Glass.title(this, L.t("Диагностика"), 32), lp(18));
+        TextView editor=Glass.pill(this,Store.foldable(this)?L.t("Моя пара"):L.t("Мой фрагмент"),false);
+        editor.setOnClickListener(v->startActivity(new android.content.Intent(this,PairEditor.class)));
+        col.addView(editor,lp(14));
         col.addView(Glass.text(this,
                 L.t("Внешний: ") + (p.getBoolean(Store.installedKey(Store.COVER), false) ? L.t("установлено") : L.t("нет"))
                 + L.t(" · Внутренний: ") + (p.getBoolean(Store.installedKey(Store.INNER), false) ? L.t("установлено") : L.t("нет")),

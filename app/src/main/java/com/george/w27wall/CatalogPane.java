@@ -161,7 +161,7 @@ final class CatalogPane extends FrameLayout {
         int first = ids[0];
         for (int id : ids) if (id == lastSource) first = id;
         if(lastSource==2)first=2;
-        if (first != ids[0]) highlightTab(first);
+        if (first != ids[0]) highlightTab(first==2?7:first);
         showSource(first);
     }
 
@@ -543,6 +543,21 @@ final class CatalogPane extends FrameLayout {
         int width=gridW(),gap=Glass.dp(a,10);
         int n=width>=Glass.dp(a,580)?3:single?2:1;
         wrap.addView(Glass.title(a,title,20),lp(16));
+        if(n<3&&list.size()<=3){
+            android.widget.HorizontalScrollView strip=new android.widget.HorizontalScrollView(a);
+            strip.setHorizontalScrollBarEnabled(false);
+            LinearLayout row=new LinearLayout(a);
+            int card=Math.round(width*(single?.42f:.76f));
+            int h=Math.round(card*(single?1.78f:.75f));
+            for(Collection.Pair p:list){
+                View v=owner.collectionCell(p,h);
+                v.setTag("set:"+title+":"+p.id);
+                anchorViews.add(v);
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(card,-2);
+                lp.rightMargin=gap;row.addView(v,lp);
+            }
+            strip.addView(row);wrap.addView(strip,lp(12));return;
+        }
         int w=(width-gap*(n-1))/n;
         int h=single?Math.round(w*1.78f):Math.round(w*700f/948f)+Glass.dp(a,6);
         for(int i=0;i<list.size();i+=n){
@@ -562,7 +577,7 @@ final class CatalogPane extends FrameLayout {
         displaySource(k);
     }
     private void displaySource(int k) {
-        LibraryPart.forgetTransfer();
+        if(source>=1)LibraryPart.forgetTransfer();
         rememberPosition();
         anchorViews.clear();
         W27App.ev("каталог: раздел " + k);
@@ -1070,6 +1085,13 @@ final class CatalogPane extends FrameLayout {
         row.setBackground(Glass.chrome(a, Glass.dp(a, 24), false));
         row.setPadding(0, 0, Glass.dp(a, 4), 0);
         EditText q = new EditText(a);
+        FeedState webState=memory();
+        q.setText(webState.query);
+        q.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){webState.query=s.toString();}
+            public void afterTextChanged(android.text.Editable s){}
+        });
         q.setSingleLine(true);
         q.setHint(L.t("Какие обои ищем?"));
         q.setTextColor(Glass.WHITE);

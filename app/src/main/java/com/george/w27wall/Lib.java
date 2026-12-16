@@ -464,6 +464,39 @@ final class Lib {
         return s;
     }
 
+    // Write directly to the new item. Avoid running a second lossy import pass.
+    static Slot clip(Context c,Item dest,File input,long start,long end) throws Exception {
+        dir(c,dest).mkdirs();
+        Slot s=new Slot();
+        s.src="clip_"+UUID.randomUUID()+".mp4";s.type="video";
+        File file=source(c,dest,s);
+        Transcode.segment(input,file,start,end);
+        MediaMetadataRetriever r=new MediaMetadataRetriever();
+        try{
+            r.setDataSource(file.getAbsolutePath());
+            long us=Long.parseLong(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION))*1000;
+            Bitmap first=r.getFrameAtTime(0,MediaMetadataRetriever.OPTION_CLOSEST);
+            if(first==null||us<=0)throw new java.io.IOException();
+            s.w=first.getWidth();s.h=first.getHeight();
+            saveFrame(first,still(c,dest,s,"start"));
+            saveFrame(r.getFrameAtTime(us/2,MediaMetadataRetriever.OPTION_CLOSEST),still(c,dest,s,"mid"));
+            saveFrame(r.getFrameAtTime(us-1,MediaMetadataRetriever.OPTION_CLOSEST),still(c,dest,s,"end"));
+            return s;
+        }finally{r.release();}
+    }
+
+    static Item cutCopy(Context c,Item src,long start,long split,long end)throws Exception{
+        Item out=newItem(src.shown(c)+" · "+(split>0?L.t("Моя пара"):L.t("Мой фрагмент")));
+        out.kept=false;out.tag="studio";
+        File input=source(c,src,src.base);
+        try{
+            out.cover=clip(c,out,input,start,split>0?split:end);
+            out.inner=split>0?clip(c,out,input,split,end):out.cover.copy();
+            out.base=out.cover.copy();
+            return out;
+        }catch(Exception ex){purge(c,out);throw ex;}
+    }
+
     private static void saveFrame(Bitmap b, File f) throws Exception {
         if (b == null) return;
         try (OutputStream os = new FileOutputStream(f)) { b.compress(Bitmap.CompressFormat.JPEG, 92, os); }

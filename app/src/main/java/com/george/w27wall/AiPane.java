@@ -62,6 +62,7 @@ final class AiPane {
     private static int busyShape = -1;        // какой формы идёт генерация (для подписи «обычно N секунд»)
     private static String lastError;
     private static Ai.Status status;          // null — ещё не знаем
+    static void resetAccount(){status=null;statusAt=0;statusError=null;}
     private static boolean statusLoading;
     private static AiPane live;               // панель, которая сейчас на экране
     private static final android.os.Handler MAIN = new android.os.Handler(android.os.Looper.getMainLooper());

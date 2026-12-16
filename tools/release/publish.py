@@ -19,7 +19,7 @@ CHECKOUT = ROOT / "updates"
 RELEASE = json.loads(Path("release.json").read_text())
 CODE = RELEASE["versionCode"]
 VERSION = RELEASE["versionName"]
-if type(CODE) is not int or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}", VERSION) or not RELEASE["notes"].strip():
+if type(CODE) is not int or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,2}", VERSION) or not RELEASE["notes"].strip():
     raise ValueError("Invalid release metadata")
 NAME = f"FoldFlow-2-{VERSION}.apk"
 APK = ROOT / NAME

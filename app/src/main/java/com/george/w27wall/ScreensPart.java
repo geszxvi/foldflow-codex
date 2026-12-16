@@ -694,30 +694,36 @@ abstract class ScreensPart extends HostBase {
         title.setPadding(dp(12), 0, 0, 0);
         top.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
         top.addView(use);
-        use.setOnClickListener(v->{
+        Runnable confirmDraft=()->{
             if(dirty[0]){
                 SharedPreferences.Editor ed=prefs.edit();
                 for(int i=0;i<values.length;i++)ed.putInt(Store.ADJ_KEYS[i],Math.round(values[i]*100));
                 ed.apply();
             }
-            Lib.Item picked=trial[0];d.dismiss();
+            d.dismiss();
+            refreshMockFx();
+        };
+        use.setOnClickListener(v->{
+            Lib.Item picked=trial[0];
             if(picked!=null){
                 String target=lockView[0]?"lock":prefs.contains(Store.lockKey(screen))?"home":"both";
                 if(picked.pair()&&Store.foldable(this)&&!lockView[0]){
                     Glass.sheet(this,picked.shown(this),null,new String[]{
                         Store.INNER.equals(screen)?L.t("Только внутренний"):L.t("Только внешний"),
                         L.t("Применить пару"),L.t("Отмена")},choice->{
+                        if(choice!=0&&choice!=1)return;
+                        confirmDraft.run();
                         if(choice==0)applyTo(picked,target,screen);
                         else if(choice==1)apply(picked,Store.COVER,Store.INNER);
                     });
-                }else applyTo(picked,target,screen);
-            }
-            refreshMockFx();
+                }else {confirmDraft.run();applyTo(picked,target,screen);}
+            }else confirmDraft.run();
         });
         if (prefs.getString(Store.lockKey(screen), null) != null) {
             TextView lk = Filters.chip(this, lockView[0] ? L.t("Блокировка") : L.t("Рабочий стол"));
             Filters.setOn(this, lk, lockView[0]);
             lk.setOnClickListener(v -> {
+                trial[0]=null;use.setVisibility(dirty[0]?View.VISIBLE:View.GONE);
                 lockView[0] = !lockView[0];
                 lk.setText(lockView[0] ? L.t("Блокировка") : L.t("Рабочий стол"));
                 Filters.setOn(this, lk, lockView[0]);
@@ -966,13 +972,14 @@ abstract class ScreensPart extends HostBase {
             va.start();
         });
         more.setOnClickListener(v -> {
-            Lib.Item it = Lib.get(this, prefs.getString(Store.activeKey(screen), null));
+            Lib.Item it = trial[0]!=null?trial[0]:Lib.get(this, prefs.getString(lockView[0]?Store.lockKey(screen):Store.activeKey(screen), null));
             Glass.sheet(this, Store.title(screen), it == null ? null : it.shown(this),
-                    new String[]{L.t("Сменить"), L.t("Подогнать кадр"), L.t("Поделиться парой"), L.t("Все эффекты"), L.t("Отмена")}, i -> {
+                    new String[]{L.t("Сменить"), L.t("Подогнать кадр"), Store.foldable(this)?L.t("Поделиться парой"):L.t("Поделиться"), L.t("Все эффекты"), L.t("Отмена")}, i -> {
                         if (i == 0) { d.dismiss(); chooseFor(screen); }
                         else if (i == 1 && it != null) { d.dismiss(); openCrop(it.id, new String[]{screen}); }
                         else if (i == 2) {
-                            Share.current(this, Lib.get(this, prefs.getString(Store.activeKey(Store.COVER), null)),
+                            if(it!=null&&(trial[0]!=null||lockView[0]||!Store.foldable(this)))Share.pair(this,it);
+                            else Share.current(this, Lib.get(this, prefs.getString(Store.activeKey(Store.COVER), null)),
                                     Lib.get(this, prefs.getString(Store.activeKey(Store.INNER), null)), it == null ? "" : it.shown(this));
                         } else if (i == 3) { d.dismiss(); switchTabTo("settings", "effects"); }
                     });
@@ -1050,7 +1057,7 @@ abstract class ScreensPart extends HostBase {
             });
             return;
         }
-        Glass.sheet(this, Store.title(screen), it.shown(this), new String[]{L.t("Сменить"), L.t("Подогнать кадр"), L.t("Предпросмотр"), L.t("Поделиться парой"), L.t("Эффекты"), L.t("Отмена")}, i -> {
+        Glass.sheet(this, Store.title(screen), it.shown(this), new String[]{L.t("Сменить"), L.t("Подогнать кадр"), L.t("Предпросмотр"), Store.foldable(this)?L.t("Поделиться парой"):L.t("Поделиться"), L.t("Эффекты"), L.t("Отмена")}, i -> {
             if (i == 0) chooseFor(screen);
             else if (i == 1) openCrop(it.id, new String[]{screen});
             else if (i == 2) openPreview(it.id);

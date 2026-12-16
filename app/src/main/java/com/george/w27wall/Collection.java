@@ -139,6 +139,8 @@ final class Collection {
     }
     static boolean otherVariant(Context c,Lib.Item it) {
         if (!"collection".equals(it.tag) || !it.origin.startsWith("col:") || !it.scene.isEmpty()) return false;
+        if(it.origin.endsWith(":phone2"))return Store.foldable(c);
+        if(Store.foldable(c))return false;
         for (Pair x:cached(c)) if (sameWork(x,it) && x.phone!=null)
             return it.origin.endsWith(":phone2")!=portrait(c,x);
         return false;

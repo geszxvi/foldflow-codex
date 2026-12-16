@@ -31,6 +31,7 @@ abstract class HostBase extends Activity {
     static final int REQ_CROP = 3;
     static final int REQ_BACKUP_SAVE = 4;
     static final int REQ_BACKUP_OPEN = 5;
+    static final int REQ_TRANSFER = 6;
 
     SharedPreferences prefs;
     String here;

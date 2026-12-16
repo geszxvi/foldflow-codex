@@ -77,15 +77,15 @@ abstract class SettingsPart extends LibraryPart {
         app.addView(Glass.divider(this));
         app.addView(settingsRow(R.drawable.ic_backup, L.t("Резервная копия"), L.t("Сохранить или восстановить «Мои обои» и настройки"),
                 () -> Glass.sheet(this, L.t("Резервная копия"),
-                        L.t("Копия — один файл: все «Мои обои» и настройки. Сохраните его, например, в облако, чтобы ничего не потерять."),
-                        new String[]{L.t("Сохранить копию"), L.t("Восстановить из копии"), L.t("Отмена")}, i -> {
-                            if (i == 0) {
+                        L.t("Копия содержит обои и настройки без ключа Pixabay. Доступ к ИИ можно перенести отдельно под паролем."),
+                        new String[]{L.t("Сохранить копию"), L.t("Восстановить из копии"), L.t("Копия с доступом к ИИ"), L.t("Отмена")}, i -> {
+                            if (i == 0 || i == 2) {
                                 Intent x = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                                 x.addCategory(Intent.CATEGORY_OPENABLE);
                                 x.setType("application/zip");
                                 x.putExtra(Intent.EXTRA_TITLE, L.t("Fold Flow 2 — копия ") +
                                         new java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.US).format(new java.util.Date()) + ".zip");
-                                startActivityForResult(x, REQ_BACKUP_SAVE);
+                                startActivityForResult(x, i==2 ? REQ_TRANSFER : REQ_BACKUP_SAVE);
                             } else if (i == 1) {
                                 Intent x = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                                 x.addCategory(Intent.CATEGORY_OPENABLE);
@@ -928,7 +928,7 @@ abstract class SettingsPart extends LibraryPart {
         });
         rot.addView(now, lp(12));
         col.addView(featureCard(L.t("Смена обоев по расписанию"),
-                L.t("Обои сами меняются на следующие из «Моих обоев» — в первую очередь пары, чтобы оба экрана менялись вместе."),
+                L.t("Обои меняются по очереди из выбранного списка."),
                 Store.SYS_ROTATE, on -> { if (on) prefs.edit().putLong(Store.KEY_ROTATED_AT, System.currentTimeMillis()).apply();paint.run(); }, rot), lp(12));
 
         col.addView(featureCard(L.t("Экономия заряда"),

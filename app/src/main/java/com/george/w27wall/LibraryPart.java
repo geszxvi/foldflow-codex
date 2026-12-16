@@ -285,9 +285,12 @@ abstract class LibraryPart extends DiscoverPart {
         List<Lib.Item> mine = new java.util.ArrayList<>();
         for (Lib.Item x : items) if (matches(x, "all")) mine.add(x);
         String curC = prefs.getString(Store.activeKey(Store.COVER), null), curI = prefs.getString(Store.activeKey(Store.INNER), null);
+        List<String> used=Store.history(this);
         mine.sort((a, b) -> {
             boolean aa = a.id.equals(curC) || a.id.equals(curI), bb = b.id.equals(curC) || b.id.equals(curI);
             if (aa != bb) return aa ? -1 : 1;
+            int x=used.indexOf(a.id),y=used.indexOf(b.id);
+            if(x!=y)return Integer.compare(x<0?Integer.MAX_VALUE:x,y<0?Integer.MAX_VALUE:y);
             return Long.compare(b.created, a.created);
         });
         LinearLayout c = section(L.t("Мои обои"), mine.isEmpty() ? null : String.valueOf(mine.size()), () -> openLibraryList("all"));
@@ -407,7 +410,7 @@ abstract class LibraryPart extends DiscoverPart {
             @Override public void pair(android.net.Uri a, android.net.Uri b) { previewFromGallery(a, b); }
             @Override public void more() { pickFromGallery(); }
             @Override public void selecting(int n) {
-                cap.setText(n == 0 ? (Store.foldable(this)?L.t("Ваши фото · нажмите — предпросмотр, удерживайте — пара"):L.t("Ваши фото"))
+                cap.setText(n == 0 ? (Store.foldable(LibraryPart.this)?L.t("Ваши фото · нажмите — предпросмотр, удерживайте — пара"):L.t("Ваши фото"))
                         : L.t("Выберите второе — для внутреннего экрана"));
             }
         });
@@ -636,7 +639,7 @@ abstract class LibraryPart extends DiscoverPart {
         Runnable status=()->{
             String origin=Collection.origin(this,p);
             String label=bytes>0?mb(bytes):"";
-            for(Lib.Item x:Lib.all(this)) {
+            for(Lib.Item x:cardItems()) {
                 if(origin.equals(x.origin) && (x.kept||x.ready)){
                     label=x.ready?L.t("Готово к просмотру"):L.t("Сохранено"); break;
                 }
@@ -703,7 +706,15 @@ abstract class LibraryPart extends DiscoverPart {
 
     private final java.util.Map<View,Runnable> cardInfo=new java.util.IdentityHashMap<>();
     private static final java.util.Set<String> failedDownloads=new java.util.HashSet<>();
-    void refreshCards(){for(Runnable update:new java.util.ArrayList<>(cardInfo.values()))update.run();}
+    private List<Lib.Item> statusSnapshot;
+    private List<Lib.Item> cardItems(){
+        if(statusSnapshot==null){
+            statusSnapshot=Lib.all(this);
+            transferUi.post(()->statusSnapshot=null);
+        }
+        return statusSnapshot;
+    }
+    void refreshCards(){statusSnapshot=null;for(Runnable update:new java.util.ArrayList<>(cardInfo.values()))update.run();}
     private static Transfer latest;
     static void forgetTransfer(){latest=null;}
     private void reviewItem(Lib.Item item){
@@ -1408,6 +1419,8 @@ abstract class LibraryPart extends DiscoverPart {
             ph.setBackground(Glass.chrome(this, dp(14), false));
             pics.addView(ph, new LinearLayout.LayoutParams(Math.round(th * 0.9f), th));
         }
+        boolean solo=!Store.foldable(this);
+        if(solo)th=Math.max(th,Math.min(dp(264),Math.round(th*1.93f)));
         if(solo && it.any()!=null) {
             Lib.Slot portrait=it.cover!=null?it.cover:it.any();
             int tw=Math.round(th*.57f);
@@ -1460,6 +1473,15 @@ abstract class LibraryPart extends DiscoverPart {
         box.setTag(active);
         card.setOnClickListener(v -> {
             if (selecting) { toggleSelect(it); return; }
+            if(Collection.otherVariant(this,it)){
+                for(Collection.Pair p:Collection.cached(this))if(Collection.sameWork(p,it)){
+                    Glass.sheet(this,it.shown(this),L.t("Эта копия для другого формата экрана."),
+                            new String[]{L.t("Открыть версию для устройства"),L.t("Открыть сохранённую"),L.t("Отмена")},
+                            i->{if(i==0)openCollection(p);else if(i==1)reviewItem(it);});
+                    return;
+                }
+            }
+            forgetTransfer();
             Intent x = new Intent(this, ApplyActivity.class);
             x.putExtra("item", it.id);
             startActivityForResult(x, REQ_APPLY_ITEM);

@@ -75,6 +75,7 @@ class CropView extends View {
 
     @Override
     protected void onSizeChanged(int w, int h, int ow, int oh) {
+        if(ow>0 && oh>0 && bmp!=null && scale>0)initialCrop=getCrop();
         layoutFrame();
     }
 

@@ -159,7 +159,7 @@ public class ApplyActivity extends Activity {
             });
             acts.add(R.drawable.ic_share, L.t("Поделиться"), () -> Share.pair(this, item));
         }
-        if (item.base.video() && Store.foldable(this) && !"collection".equals(item.tag))
+        if (item.base.video() && Store.foldable(this) && !"collection".equals(item.tag) && !"studio".equals(item.tag))
             acts.add(R.drawable.ic_swap, L.t("Пара-продолжение"), this::makeContinuation);
         if (!fresh) acts.add(R.drawable.ic_trash, L.t("Удалить"), () -> Glass.sheet(this, L.t("Удалить «") + item.shown(this) + "»?", null,
                 new String[]{L.t("Удалить"), L.t("Отмена")}, i -> {
@@ -593,31 +593,30 @@ public class ApplyActivity extends Activity {
 
     private void makeContinuation() {
         android.app.Dialog wait = Glass.sheet(this, L.t("Готовим…"), L.t("Делим ролик на две части"), new String[]{}, null);
-        Bg.run(() -> {
-            String err = null;
-            try {
-                java.io.File src = Lib.source(this, item, item.base);
-                long dur = Trim.durationUs(src);
-                java.io.File a = new java.io.File(getCacheDir(), "cont_a.mp4"), b = new java.io.File(getCacheDir(), "cont_b.mp4");
-                Trim.cut(src, a, 0, dur / 2);
-                Trim.cut(src, b, dur / 2, dur);
-                Lib.Slot ca, cb;
-                try (java.io.InputStream in = new java.io.FileInputStream(a)) { ca = Lib.importStream(this, item, in, true, "mp4"); }
-                try (java.io.InputStream in = new java.io.FileInputStream(b)) { cb = Lib.importStream(this, item, in, true, "mp4"); }
-                a.delete(); b.delete();
-                item.cover = ca;
-                item.inner = cb;
-                Lib.put(this, item);
-            } catch (Throwable e) { err = String.valueOf(e); Store.log(this, L.t("продолжение: ") + err); }
-            String fe = err;
-            runOnUiThread(() -> {
-                if (isDestroyed()) return;
-                try { wait.dismiss(); } catch (Throwable ignored) { }
-                android.widget.Toast.makeText(this, fe == null ? L.t("Готово: начало — на внешнем, продолжение — на внутреннем")
-                        : L.t("Не получилось разделить видео"), android.widget.Toast.LENGTH_LONG).show();
-                on[0] = on[1] = true;
-                refreshAll();
-            });
+        wait.setCancelable(false);
+        Lib.Item src=item;
+        Bg.run(()->{
+            try{
+                long duration=Trim.durationUs(Lib.source(this,src,src.base));
+                Lib.Item copy=Lib.cutCopy(this,src,0,duration/2,duration);
+                runOnUiThread(()->{
+                    if(isDestroyed()||isFinishing()){Lib.purge(this,copy);return;}
+                    wait.dismiss();
+                    Lib.put(this,copy);
+                    item=copy;fresh=true;
+                    getIntent().putExtra("item",copy.id).putExtra("fresh",true);
+                    setResult(RESULT_CANCELED,new Intent().putExtra("item",copy.id).putExtra("fresh",true));
+                    derived[0]=derived[1]=false;
+                    on[0]=on[1]=true;
+                    buildUi();
+                });
+            }catch(Exception ex){
+                runOnUiThread(()->{
+                    if(isDestroyed()||isFinishing())return;
+                    wait.dismiss();
+                    android.widget.Toast.makeText(this,L.t("Не получилось разделить видео"),android.widget.Toast.LENGTH_LONG).show();
+                });
+            }
         });
     }
 

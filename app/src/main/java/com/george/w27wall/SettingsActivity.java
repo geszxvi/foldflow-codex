@@ -687,7 +687,7 @@ public class SettingsActivity extends SettingsPart {
                     return;
                 }
             }
-            if (!installed(other)) {
+            if (Store.foldable(this) && !installed(other)) {
                 prefs.edit().putString(Store.KEY_PENDING_APPLY, other).apply();
                 foldSheet = Glass.sheet(this, Store.title(here) + L.t(" готов"),
                         (Store.INNER.equals(here) ? L.t("Закройте") : L.t("Раскройте")) + L.t(" телефон и откройте Fold Flow 2 — ")
@@ -700,32 +700,11 @@ public class SettingsActivity extends SettingsPart {
             return;
         }
 
-        if (req == REQ_BACKUP_SAVE || req == REQ_BACKUP_OPEN) {
-            if (res != RESULT_OK || data == null || data.getData() == null) return;
-            Uri u = data.getData();
-            boolean save = req == REQ_BACKUP_SAVE;
-            Dialog wait = Glass.sheet(this, save ? L.t("Сохраняем копию…") : L.t("Восстанавливаем…"), null, new String[]{}, null);
-            Bg.run(() -> {
-                String msg;
-                try {
-                    if (save) {
-                        try (java.io.OutputStream os = getContentResolver().openOutputStream(u)) { Backup.export(this, os); }
-                        msg = L.t("Копия сохранена.");
-                    } else {
-                        int n;
-                        try (java.io.InputStream is = getContentResolver().openInputStream(u)) { n = Backup.restore(this, is); }
-                        msg = L.t("Готово: добавлено обоев — ") + n + L.t(". Настройки восстановлены.");
-                    }
-                } catch (Throwable e) {
-                    Store.log(this, L.t("копия: ") + e.getClass().getSimpleName() + " " + e.getMessage());
-                    msg = save ? L.t("Не удалось сохранить копию.") : L.t("Не удалось прочитать файл копии.");
-                }
-                String fm = msg;
-                runOnUiThread(() -> { wait.dismiss(); build(); Glass.sheet(this, L.t("Резервная копия"), fm, new String[]{L.t("Закрыть")}, null); });
-            });
+        if (req == REQ_BACKUP_SAVE || req == REQ_BACKUP_OPEN || req == REQ_TRANSFER) {
+            if (res == RESULT_OK && data != null && data.getData() != null)
+                Backup.open(this,data.getData(),req);
             return;
         }
-
         if (req == REQ_PICK_AI) {
             if (res == RESULT_OK && data != null && data.getData() != null && pickImageDone != null) pickImageDone.accept(data.getData());
             pickImageDone = null;

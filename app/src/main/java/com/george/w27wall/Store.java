@@ -159,14 +159,18 @@ final class Store {
     }
 
     static boolean foldable(Context c) {
-        boolean f = foldable0(c);
+        boolean f = !prefs(c).getBoolean(TEST_PHONE,false) && hasFoldScreen(c);
         single = !f;
         return f;
     }
 
+    private static volatile Boolean hardwareFold;
+    private static boolean hasFoldScreen(Context c){
+        if(hardwareFold==null)hardwareFold=foldable0(c);
+        return hardwareFold;
+    }
     private static boolean foldable0(Context c) {
         try {
-            if (prefs(c).getBoolean(TEST_PHONE, false)) return false;
             if (c.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_SENSOR_HINGE_ANGLE)) return true;
             android.hardware.SensorManager sm = c.getSystemService(android.hardware.SensorManager.class);
             return sm != null && sm.getDefaultSensor(android.hardware.Sensor.TYPE_HINGE_ANGLE) != null;
