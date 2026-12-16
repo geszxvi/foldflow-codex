@@ -460,7 +460,7 @@ abstract class SettingsPart extends LibraryPart {
                 if(pick.getChildCount()>0)cp.leftMargin=dp(6);
                 pick.addView(chip,cp);
             }
-            fx.add(new Fx("split",R.drawable.ic_screens,L.t("Экраны"),L.t("Разные эффекты на экранах"),
+            fx.add(new Fx("split",R.drawable.ic_fold,L.t("Экраны"),L.t("Разные эффекты на экранах"),
                     L.t("Настраивайте внешний и внутренний экраны отдельно."),FxPrefs.SPLIT,null,
                     on->{FxPrefs.setSplit(prefs,on);effectFocus=null;prefs.edit().putString("fx_tab","split").apply();pv.post(this::build);},pick));
         }
@@ -472,44 +472,26 @@ abstract class SettingsPart extends LibraryPart {
         if (!known) cur = "touch";
         LinearLayout body = new LinearLayout(this);
         if (wide) {
-            // Внутренний экран: макет слева по центру, справа — список эффектов; выбранный раскрыт
+            // Both columns share one centre between the title and the floating dock.
             body.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout left = new LinearLayout(this);
-            left.setOrientation(LinearLayout.VERTICAL);
-            left.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-            left.addView(pv);
-            body.addView(left, new LinearLayout.LayoutParams(-2, -1));
-            // справа — место под список; сам список лежит слоем во всю высоту страницы (от верха экрана
-            // до низа, под плавающей панелью), начинается вровень с макетом и при прокрутке уходит к краям
-            View slot = new View(this);
-            LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(0, -1, 1f);
-            rl.leftMargin = dp(28);
-            body.addView(slot, rl);
-            ScrollView rs = new ScrollView(this);
+            body.setGravity(Gravity.CENTER_VERTICAL);
+            body.setBaselineAligned(false);
+            body.setPadding(0,0,0,insetBottom+dp(96));
+            // Balance the caption below the preview so the display itself is centred.
+            hint.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+                if(pv.getPaddingTop()!=b-t)pv.setPadding(0,b-t,0,0);
+            });
+            body.addView(pv,new LinearLayout.LayoutParams(0,-2,.48f));
+            ScrollView rs=new ScrollView(this);
             rs.setVerticalScrollBarEnabled(false);
             rs.setOverScrollMode(View.OVER_SCROLL_NEVER);
-            rs.setClipToPadding(false);
-            LinearLayout list = new LinearLayout(this);
+            LinearLayout list=new LinearLayout(this);
             list.setOrientation(LinearLayout.VERTICAL);
-            rs.addView(list, new FrameLayout.LayoutParams(-1, -2));
-            for (Fx f : fx) list.addView(fxRow(f, list, f.id.equals(cur)), lpBelow(8));
-            android.view.ViewGroup page = (android.view.ViewGroup) col.getParent();
-            page.addView(rs, new FrameLayout.LayoutParams(0, -1));
-            rs.setVisibility(View.INVISIBLE);                    // покажем, когда встанет на место
-            body.addOnLayoutChangeListener((v, l0, t0, r0, b0, ol, ot, or, ob) -> body.post(() -> {
-                // по центру видимой части — без полосы под плавающей панелью
-                int pad = Math.max(0, (body.getHeight() - insetBottom - dp(96) - pv.getHeight()) / 2);
-                if (left.getPaddingTop() != pad) left.setPadding(0,pad,0,0);   // после сдвига придёт ещё раз
-                int[] pl = new int[2], sl = new int[2], vl = new int[2];
-                page.getLocationInWindow(pl);
-                slot.getLocationInWindow(sl);
-                pv.getLocationInWindow(vl);
-                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) rs.getLayoutParams();
-                int x = sl[0] - pl[0], w = slot.getWidth(), top = vl[1] - pl[1];
-                if (lp.leftMargin != x || lp.width != w) { lp.leftMargin = x; lp.width = w; rs.setLayoutParams(lp); }
-                if (rs.getPaddingTop() != top) rs.setPadding(0, top, 0, insetBottom + dp(110));
-                rs.setVisibility(View.VISIBLE);
-            }));
+            for(Fx f:fx)list.addView(fxRow(f,list,f.id.equals(cur)),lp(list.getChildCount()==0?0:8));
+            rs.addView(list,new FrameLayout.LayoutParams(-1,-2));
+            LinearLayout.LayoutParams rl=new LinearLayout.LayoutParams(0,-2,.52f);
+            rl.leftMargin=dp(28);
+            body.addView(rs,rl);
         } else {
             // Внешний экран: макет сверху, под ним полоса значков и настройки выбранного эффекта
             body.setOrientation(LinearLayout.VERTICAL);
@@ -629,18 +611,13 @@ abstract class SettingsPart extends LibraryPart {
         return d;
     }
 
-    /** На узком экране подписи прокручиваются вместе со значками. */
+    /** Same vertical paging gesture and dots as Quick effects, with separate selection. */
     View fxTabs(java.util.List<Fx> fx, String cur, SmoothBox box) {
-        LinearLayout bar = new LinearLayout(this);
-        bar.setPadding(dp(5), dp(5), dp(5), dp(5));
-        android.widget.HorizontalScrollView strip=new android.widget.HorizontalScrollView(this);
-        strip.setFillViewport(true);
-        strip.setHorizontalScrollBarEnabled(false);
-        strip.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        strip.setBackground(Glass.chrome(this,dp(24),false));
-        Glass.roundClip(strip,dp(24));
-        strip.addView(bar,new FrameLayout.LayoutParams(-2,-2));
-        int n = fx.size();
+        int n=fx.size(), perPage=3;
+        java.util.List<View> rows=new java.util.ArrayList<>();
+        int firstPage=prefs.getInt("fx_settings_page",0);
+        int[] last=new int[(n+perPage-1)/perPage];
+        for(int i=0;i<last.length;i++)last[i]=i*perPage;
         FrameLayout[] cells = new FrameLayout[n];
         ImageView[] icons = new ImageView[n];
         TextView[] labels = new TextView[n];
@@ -659,6 +636,9 @@ abstract class SettingsPart extends LibraryPart {
         };
         for (int i = 0; i < n; i++) {
             Fx f = fx.get(i);
+            if(i%perPage==0)rows.add(new LinearLayout(this));
+            LinearLayout bar=(LinearLayout)rows.get(i/perPage);
+            if(f.id.equals(cur)){firstPage=i/perPage;last[firstPage]=i;}
             FrameLayout cell = new FrameLayout(this);
             LinearLayout in = new LinearLayout(this);
             in.setOrientation(LinearLayout.VERTICAL);
@@ -687,19 +667,26 @@ abstract class SettingsPart extends LibraryPart {
                 prefs.edit().putString("fx_tab", sel[0]).apply();
                 paint[0].run();
                 box.swap(close ? null : panels[idx]);
-                strip.smoothScrollTo(Math.max(0,cell.getLeft()-(strip.getWidth()-cell.getWidth())/2),0);
+                last[idx/perPage]=idx;
             });
-            int minimum=Math.max(dp(54),(int)Math.ceil(lb.getPaint().measureText(f.tab))+dp(10));
-            LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(minimum,-2,1f);
-            if(f.id.equals(cur))strip.post(()->strip.scrollTo(Math.max(0,cell.getLeft()-(strip.getWidth()-cell.getWidth())/2),0));
-            if (i > 0) cl.leftMargin = dp(3);
+            LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(0,-2,1f);
+            if(i%perPage!=0)cl.leftMargin=dp(3);
             bar.addView(cell, cl);
         }
         paint[0].run();
         fxDotsPaint = paint[0];
         for (int i = 0; i < n; i++) if (fx.get(i).id.equals(cur)) { box.addView(panels[i], new FrameLayout.LayoutParams(-1, -2)); }
         box.setOpen(box.getChildCount() > 0, false);
-        return strip;
+        View pager=effectPager(rows,firstPage,page->{
+            int idx=last[page];
+            sel[0]=fx.get(idx).id;
+            prefs.edit().putInt("fx_settings_page",page).putString("fx_tab",sel[0]).apply();
+            paint[0].run();
+            box.swap(panels[idx]);
+        });
+        pager.setBackground(Glass.chrome(this,dp(24),false));
+        pager.setPadding(dp(7),dp(5),dp(5),dp(5));
+        return pager;
     }
 
     /** Панель эффекта для внешнего экрана: заголовок, строка описания, переключатель, параметры. */
@@ -724,13 +711,15 @@ abstract class SettingsPart extends LibraryPart {
     /** Строка эффекта для внутреннего экрана: нажатие раскрывает параметры, остальные сворачиваются. */
     View fxRow(Fx f, LinearLayout list, boolean open) {
         LinearLayout card = Glass.card(this);
-        card.setPadding(dp(16), dp(12), dp(16), dp(12));
+        card.setPadding(dp(16),dp(5),dp(16),dp(5));
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
         ImageView ic = Glass.icon(this, f.icon, 22);
         ic.setAlpha(0.85f);
         head.addView(ic);
         TextView t = Glass.text(this, f.title, 16, Glass.WHITE, false);
+        t.setIncludeFontPadding(false);
+        head.setMinimumHeight(Math.max(dp(40),t.getLineHeight()*2));
         t.setPadding(dp(14), 0, dp(10), 0);
         head.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
         Glass.Toggle tg = f.key == null ? null : new Glass.Toggle(this, prefs.getBoolean(f.key, false));
@@ -744,6 +733,7 @@ abstract class SettingsPart extends LibraryPart {
         card.addView(head);
         LinearLayout moreIn = new LinearLayout(this);
         moreIn.setOrientation(LinearLayout.VERTICAL);
+        moreIn.setPadding(0,0,0,dp(9));
         TextView d = Glass.text(this, f.desc, 12, Glass.TEXT_2, false);
         d.setPadding(dp(36), dp(6), 0, 0);
         moreIn.addView(d);

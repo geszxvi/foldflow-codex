@@ -723,6 +723,9 @@ abstract class ScreensPart extends HostBase {
 
         play.setOnClickListener(v -> shot.play());
         if(unfold!=null)unfold.setOnClickListener(v->{
+            tip.removeCallbacks(hideTip);
+            tip.animate().cancel();
+            tip.setAlpha(0);
             previewOpening(root,frame,shot,screen,trial[0],lockView[0],values,barH);
         });
         icons.setOnClickListener(v -> {
@@ -1010,6 +1013,11 @@ abstract class ScreensPart extends HostBase {
      * Жест, начатый на ряду, листает эффекты, а не страницу целиком.
      */
     View quickFxPager(java.util.List<View> pages) {
+        return effectPager(pages,prefs.getInt("qfx_page",0),
+                page->prefs.edit().putInt("qfx_page",page).apply());
+    }
+
+    View effectPager(java.util.List<View> pages, int initial, java.util.function.IntConsumer onPage) {
         int n = pages.size();
         LinearLayout wrap = new LinearLayout(this);
         wrap.setGravity(Gravity.CENTER_VERTICAL);
@@ -1029,7 +1037,7 @@ abstract class ScreensPart extends HostBase {
             dv[i] = d;
         }
         if (n > 1) wrap.addView(dots, new LinearLayout.LayoutParams(dp(10), -2));
-        int[] cur = {Math.max(0, Math.min(n - 1, prefs.getInt("qfx_page", 0)))};
+        int[] cur = {Math.max(0, Math.min(n - 1, initial))};
         Runnable paintDots = () -> {
             for (int i = 0; i < n; i++) {
                 boolean on = i == cur[0];
@@ -1100,7 +1108,7 @@ abstract class ScreensPart extends HostBase {
                 float h = Math.max(getHeight(), 1);
                 if (flip) {
                     cur[0] = ((cur[0] + dir) % n + n) % n;
-                    prefs.edit().putInt("qfx_page", cur[0]).apply();
+                    onPage.accept(cur[0]);
                     performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
                     paintDots.run();
                     from.animate().translationY(-dir * h * 0.7f).alpha(0f).setDuration(260).setInterpolator(ip)

@@ -10,7 +10,9 @@ import android.widget.*;
 /** One read-only playback path for the catalog, library, editor and screen mock-ups. */
 public class PreviewActivity extends Activity {
     private FoldPlayer player;
-    private View dial,indicator;
+    private View dial;
+    private LinearLayout options;
+    private float position;
     private TextView first,last,error;
     private boolean inside,both;
     private int dp(int n){return Glass.dp(this,n);}
@@ -52,27 +54,24 @@ public class PreviewActivity extends Activity {
         player=new FoldPlayer(this,a,b,u,v,pair,adjustments,overlay,null);
         inside=state!=null&&state.getBoolean("inner")&&!both;
         if(fold){
-            FrameLayout track=new FrameLayout(this);
-            track.setPadding(dp(4),dp(4),dp(4),dp(4));
-            track.setBackground(Glass.chrome(this,dp(26),false));
-            indicator=new View(this);
-            indicator.setBackground(Glass.chrome(this,dp(22),true));
-            track.addView(indicator,new FrameLayout.LayoutParams(0,-1,Gravity.LEFT));
-            LinearLayout options=new LinearLayout(this);
+            // The highlight only paints behind the labels. It cannot consume layout height.
+            options=new LinearLayout(this){
+                final android.graphics.drawable.Drawable highlight=Glass.chrome(getContext(),dp(22),true);
+                @Override protected void dispatchDraw(Canvas canvas){
+                    int left=first.getLeft()+Math.round(position*(last.getLeft()-first.getLeft()));
+                    highlight.setBounds(left,first.getTop(),left+first.getWidth(),first.getBottom());
+                    highlight.draw(canvas);
+                    super.dispatchDraw(canvas);
+                }
+            };
             options.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+            options.setBackground(Glass.chrome(this,dp(26),false));
+            options.setPadding(dp(4),dp(4),dp(4),dp(4));
             first=segment(options,L.t("Внешний"),false);
             last=segment(options,L.t("Внутренний"),true);
-            track.addView(options,new FrameLayout.LayoutParams(-1,-2));
-            options.addOnLayoutChangeListener((row,l,t,r,bottom,ol,ot,or,ob)->{
-                if(indicator.getLayoutParams().width!=first.getWidth()){
-                    indicator.getLayoutParams().width=first.getWidth();
-                    indicator.requestLayout();
-                }
-                progress(player.stage.open);
-            });
             player.onProgress=this::progress;
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(12);
-            page.addView(track,lp);
+            page.addView(options,lp);
         }
         page.addView(player.stage,new LinearLayout.LayoutParams(-1,0,1));
         error=Glass.text(this,"",13,Glass.TEXT_2,false);
@@ -120,13 +119,14 @@ public class PreviewActivity extends Activity {
 
     private TextView segment(LinearLayout row,String title,boolean inside){
         TextView t=Glass.text(this,title,14,Glass.WHITE,false);
-        t.setGravity(Gravity.CENTER);t.setPadding(0,dp(10),0,dp(10));
+        t.setSingleLine(true);t.setGravity(Gravity.CENTER);t.setPadding(0,dp(10),0,dp(10));
         t.setOnClickListener(v->choose(inside,false));row.addView(t,new LinearLayout.LayoutParams(0,-2,1));
         return t;
     }
 
     private void progress(float p){
-        indicator.setTranslationX(first.getWidth()*p);
+        position=p;
+        options.invalidate();
         first.setTextColor(blend(1-p));
         last.setTextColor(blend(p));
         first.setSelected(p<.5f);last.setSelected(p>=.5f);
