@@ -135,13 +135,15 @@ final class Collection {
         try {
             // Обычный телефон (не Fold): на «внешний» экран — склеенное видео, вся история целиком
             boolean phone = !live && p.phone != null && !Store.foldable(c);
-            Catalog.download(phone ? p.phone : p.cover, a, prog == null ? null : x -> prog.on(x / 4));
-            Catalog.download(p.inner, b, prog == null ? null : x -> prog.on(25 + x * 3 / 4));
+            Catalog.download(phone ? p.phone : p.cover, a, prog == null ? null : x -> prog.on(x * 24 / 100));
+            Catalog.download(p.inner, b, prog == null ? null : x -> prog.on(24 + x * 70 / 100));
             try (java.io.InputStream in = new java.io.FileInputStream(a)) { it.cover = Lib.importStream(c, it, in, !live, ext); }
+            if (prog != null) prog.on(97);
             try (java.io.InputStream in = new java.io.FileInputStream(b)) { it.inner = Lib.importStream(c, it, in, !live, ext); }
         } finally { a.delete(); b.delete(); }
         it.base = it.inner;
-        Lib.put(c, it);
+        synchronized (Lib.class) { Lib.put(c, it); }
+        if (prog != null) prog.on(100);
         return it;
     }
 

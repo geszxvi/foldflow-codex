@@ -563,6 +563,7 @@ abstract class LibraryPart extends DiscoverPart {
         cell.setOrientation(LinearLayout.VERTICAL);
         String th = !Store.foldable(this) && p.phoneThumb != null ? p.phoneThumb : p.thumb;
         FrameLayout t = webTile(th, null, tileH, () -> openCollection(p));
+        DownloadRing.add(t, p);
         cell.addView(t, new LinearLayout.LayoutParams(-1, tileH));
         TextView nm = Glass.text(this, p.name, 13, Glass.TEXT_2, false);
         nm.setSingleLine(true);
@@ -615,6 +616,7 @@ abstract class LibraryPart extends DiscoverPart {
 
     /** Скачать пару из коллекции и открыть «Применить» (если передумать — обои не сохранятся). */
     void openCollection(Collection.Pair p) {
+        if (transfers.containsKey(p.id)) return;
         Lib.Item same = Lib.byOrigin(this, Collection.origin(this, p));
         Lib.Item older = null;                           // та же пара, но старой версии (или без метки) — заменим новой
         if (same == null) {
@@ -631,34 +633,105 @@ abstract class LibraryPart extends DiscoverPart {
         if (!Net.online(this)) { android.widget.Toast.makeText(this, Net.offlineText(), android.widget.Toast.LENGTH_LONG).show(); return; }
         String msg = Store.foldable(this) ? L.t("Пара для обоих экранов, пара секунд…") : L.t("Пара секунд…");
         android.app.Dialog wait = Glass.sheet(this, L.t("Загружаем «") + p.name + "»", msg, new String[]{}, null);
-        TextView[] line = {null};
-        if (wait.getWindow() != null) line[0] = findText(wait.getWindow().getDecorView(), msg);
-        Lib.Item old = older;
-        Bg.run(() -> {
-            Lib.Item it = null;
-            try {
-                it = Collection.download(this, p, pc -> runOnUiThread(() -> {
-                    if (line[0] != null) line[0].setText(L.t("Загрузка ") + Math.min(100, pc) + "%");
-                }));
-                if (it != null && old != null) Lib.replace(this, old, it);   // новая версия встаёт на место старой
-            }
-            catch (Throwable e) { Store.log(this, L.t("коллекция: ") + e.getMessage()); }
-            Lib.Item fi = it;
-            runOnUiThread(() -> {
-                try { wait.dismiss(); } catch (Throwable ignored) { }
-                if (isFinishing()) return;
-                if (fi == null) {
-                    Glass.sheet(this, L.t("Не получилось"), L.t("Не удалось загрузить обои. Проверьте интернет и попробуйте ещё раз."),
-                            new String[]{L.t("Закрыть")}, null);
-                    return;
-                }
-                if (old != null) refreshLibrary();
-                Intent x = new Intent(this, ApplyActivity.class);
-                x.putExtra("item", fi.id);
-                x.putExtra("fresh", old == null);        // замена старой версии — уже в «Моих обоях»
-                startActivityForResult(x, REQ_APPLY_ITEM);
+        TextView line = wait.getWindow() == null ? null : findText(wait.getWindow().getDecorView(), msg);
+        Transfer t = new Transfer(p, older, wait, line);
+        transfers.put(p.id,t);
+        DownloadRing.update(p.id,0);
+        t.start(getApplicationContext());
+    }
+
+    // Main-thread state survives rebuilding the grid or recreating the Activity on unfold.
+    private static final java.util.Map<String,Transfer> transfers = new java.util.LinkedHashMap<>();
+    private static final android.os.Handler transferUi = new android.os.Handler(android.os.Looper.getMainLooper());
+    private static java.lang.ref.WeakReference<LibraryPart> foreground = new java.lang.ref.WeakReference<>(null);
+
+    static int collectionProgress(String key) {
+        Transfer t = transfers.get(key);
+        return t == null || t.done ? -1 : t.percent;
+    }
+
+    @Override protected void onPostResume() {
+        super.onPostResume();
+        foreground = new java.lang.ref.WeakReference<>(this);
+        deliverTransfer();
+    }
+
+    @Override protected void onPause() {
+        if (foreground.get() == this) foreground.clear();
+        super.onPause();
+    }
+
+    private static final class Transfer {
+        final Collection.Pair pair;
+        final Lib.Item old;
+        final java.lang.ref.WeakReference<Dialog> dialog;
+        final java.lang.ref.WeakReference<TextView> label;
+        int percent;
+        boolean done;
+        Lib.Item result;
+
+        Transfer(Collection.Pair pair, Lib.Item old, Dialog sheet, TextView label) {
+            this.pair = pair;
+            this.old = old;
+            dialog = new java.lang.ref.WeakReference<>(sheet);
+            this.label = new java.lang.ref.WeakReference<>(label);
+        }
+        void progress(int value) {
+            if (done || value <= percent) return;
+            percent = Math.min(100,value);
+            DownloadRing.update(pair.id,percent);
+            TextView line = label.get();
+            if (line != null && line.isAttachedToWindow()) line.setText(L.t("Загрузка ") + percent + "%");
+        }
+        void start(android.content.Context app) {
+            Bg.run(() -> {
+                Lib.Item loaded = null;
+                try {
+                    loaded = Collection.download(app, pair, pc -> transferUi.post(() -> progress(pc)));
+                    if (old != null) Lib.replace(app,old,loaded);
+                } catch (Throwable e) { Store.log(app,L.t("коллекция: ") + e.getMessage()); }
+                Lib.Item item = loaded;
+                transferUi.post(() -> {
+                    result = item;
+                    done = true;
+                    DownloadRing.update(pair.id,-1);
+                    Dialog d = dialog.get();
+                    if (d != null && d.isShowing()) try { d.dismiss(); } catch (RuntimeException ignored) { }
+                    LibraryPart host = foreground.get();
+                    if (host != null) host.deliverTransfer();
+                });
             });
-        });
+        }
+    }
+
+    private void deliverTransfer() {
+        if (isFinishing() || isDestroyed() || foreground.get() != this) return;
+        Transfer ready = null;
+        for (Transfer t : transfers.values()) {
+            if (t.done) { ready = t; break; }
+        }
+        if (ready == null) return;
+        transfers.remove(ready.pair.id);
+        if (ready.result == null) {
+            Dialog error = Glass.sheet(this, L.t("Не получилось"), L.t("Не удалось загрузить обои. Проверьте интернет и попробуйте ещё раз."),
+                    new String[]{L.t("Закрыть")}, null);
+            if (error.getWindow() != null) {
+                error.getWindow().getDecorView().addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                    public void onViewAttachedToWindow(View v) { }
+                    public void onViewDetachedFromWindow(View v) {
+                        v.removeOnAttachStateChangeListener(this);
+                        transferUi.post(LibraryPart.this::deliverTransfer);
+                    }
+                });
+            }
+            return;
+        }
+        if (ready.old != null) refreshLibrary();
+        Intent x = new Intent(this, ApplyActivity.class);
+        x.putExtra("item",ready.result.id);
+        x.putExtra("fresh",ready.old == null);
+        foreground.clear();
+        startActivityForResult(x, REQ_APPLY_ITEM);
     }
 
     static java.util.List<Sources.Hit> recoCache;
