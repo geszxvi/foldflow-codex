@@ -21,7 +21,7 @@ final class Collection {
     private static final String PREF = "ff2_collection_json";
 
     static final class Pair {
-        String id, name, thumb, cover, inner, teaser, phoneTeaser, work, revision;
+        String id, name, thumb, cover, inner, teaser, phoneTeaser, coverPreview, innerPreview, work, revision;
         long coverBytes,innerBytes,phoneBytes;
         int order;
         String phone;                         // склейка «внешний + середина внутреннего» — для обычных телефонов
@@ -90,6 +90,8 @@ final class Collection {
                 p.work = o.optString("work",stable(p.id));
                 p.revision = o.optString("revision",p.id);
                 if (o.has("preview")) p.teaser=abs(o.getString("preview"));
+                if(o.has("cover_preview"))p.coverPreview=abs(o.getString("cover_preview"));
+                if(o.has("inner_preview"))p.innerPreview=abs(o.getString("inner_preview"));
                 if (o.has("phone_preview")) p.phoneTeaser=abs(o.getString("phone_preview"));
                 p.coverBytes=o.optLong("cover_bytes"); p.innerBytes=o.optLong("inner_bytes"); p.phoneBytes=o.optLong("phone_bytes");
                 p.name = en ? o.optString("name_en", o.optString("name")) : o.optString("name");

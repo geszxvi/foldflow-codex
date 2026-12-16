@@ -2,371 +2,435 @@ package com.george.w27wall;
 
 import android.animation.ValueAnimator;
 import android.app.Activity;
-import android.graphics.Bitmap;
-import android.graphics.Matrix;
-import android.graphics.SurfaceTexture;
+import android.content.Intent;
+import android.graphics.*;
 import android.media.MediaPlayer;
 import android.os.Bundle;
-import android.view.Gravity;
-import android.view.Surface;
-import android.view.TextureView;
-import android.view.View;
-import android.view.WindowInsets;
-import android.view.animation.PathInterpolator;
-import android.widget.FrameLayout;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.TextView;
-
+import android.view.*;
+import android.widget.*;
 import java.io.File;
 
-/**
- * Предпросмотр: макет Fold. Сначала закрытый телефон (внешний экран), затем «раскрытие» —
- * экран расширяется до внутреннего и играет его анимация. Ничего не устанавливается.
- */
-public class PreviewActivity extends Activity implements TextureView.SurfaceTextureListener {
+/** One read-only playback path for the catalog, library, editor and screen mock-ups. */
+public class PreviewActivity extends Activity {
+    private Panel cover,inner,active;
+    private Stage stage;
+    private View dial;
+    private TextView first,last,error;
+    private boolean fold,sequence,resumed;
+    private int overlay,epoch;
+    private float[] adjustments;
+    private PhoneUi.Status status;
+    private String pair;
+    private int dp(int n){return Glass.dp(this,n);}
 
-    private Lib.Item item;
-    private FrameLayout device, screen;
-    private TextureView video;
-    private ImageView still, image;
-    private View crease;
-    private TextView emptyText;
-    private LinearLayout toggle;
-    private MediaPlayer player;
-    private Surface surface;
-    private boolean solo,teaser,sequence;
-    private String current = Store.COVER;
-    private int deviceH;
-    private float[] crop = {0, 0, 1, 1};
-    private int videoW, videoH;
-    private ValueAnimator morph;
-
-    @Override
-    protected void onCreate(Bundle state) {
+    @Override protected void onCreate(Bundle state){
         super.onCreate(state);
         Glass.edgeToEdge(this);
-        item = Lib.get(this, getIntent().getStringExtra("item"));
-        Lib.restoreDraft(getIntent().getExtras(),item);
-        solo=!Store.foldable(this);
-        teaser=getIntent().getBooleanExtra("teaser",false);
-        sequence=!solo && getIntent().getBooleanExtra("sequence",false);
-        if(solo&&item!=null&&item.cover==null)item.cover=item.any();
-        coverUrl = getIntent().getStringExtra("cover_url");
-        innerUrl = getIntent().getStringExtra("inner_url");
-        remote = item == null && (coverUrl != null || innerUrl != null);
-        if (item == null && !remote) { finish(); return; }
-        String title = item != null ? item.shown(this) : getIntent().getStringExtra("name");
+        Intent data=getIntent();
+        pair=data.getStringExtra("pair_id");
+        Lib.Item it=Lib.get(this,data.getStringExtra("item"));
+        Lib.restoreDraft(data.getExtras(),it);
+        Lib.Item a=it!=null?it:Lib.get(this,data.getStringExtra("cover_id"));
+        Lib.Item b=it!=null?it:Lib.get(this,data.getStringExtra("inner_id"));
+        String u=data.getStringExtra("cover_url"),v=data.getStringExtra("inner_url");
+        boolean foldable=Store.foldable(this);
+        if(!foldable&&a!=null&&a.cover==null)a.cover=a.any();
+        if(a!=null&&a.cover==null)a=null;
+        if(b!=null&&b.inner==null)b=null;
+        boolean hasA=a!=null||u!=null,hasB=b!=null||v!=null;
+        if(!hasA&&!hasB){finish();return;}
+        fold=foldable&&hasA&&hasB;
+        status=PhoneUi.Status.get(this);
+        adjustments=data.getFloatArrayExtra("adjust");
+        if(adjustments==null)adjustments=Store.adjust(Store.prefs(this));
+        overlay=state!=null?state.getInt("overlay"):data.getBooleanExtra("icons",false)?2:data.getBooleanExtra("clock",false)?1:0;
+        sequence=fold&&(state!=null?state.getBoolean("sequence"):data.getBooleanExtra("sequence",true));
+        LinearLayout page=new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(Color.BLACK);
+        LinearLayout head=new LinearLayout(this);head.setGravity(Gravity.CENTER_VERTICAL);
+        View close=Glass.circle(this,R.drawable.ic_close,44);
+        close.setOnClickListener(x->finish());head.addView(close);
+        String title=it!=null?it.shown(this):data.getStringExtra("name");
+        if(title==null)title=L.t("Предпросмотр");
+        TextView name=Glass.title(this,title,20);name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        name.setPadding(dp(8),0,0,0);
+        head.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+        page.addView(head);
+        stage=new Stage();
+        if(hasA){cover=new Panel(Store.COVER,a,u);stage.addView(cover);}
+        if(fold||!hasA){inner=new Panel(Store.INNER,b,v);stage.addView(inner);}
+        active=cover==null||fold&&state!=null&&state.getBoolean("inner")&&!sequence?inner:cover;
+        if(fold){
+            LinearLayout options=new LinearLayout(this);
+            options.setPadding(dp(4),dp(4),dp(4),dp(4));
+            options.setBackground(Glass.chrome(this,dp(26),false));
+            first=segment(options,L.t("Внешний"),cover);
+            last=segment(options,L.t("Внутренний"),inner);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(12);
+            page.addView(options,lp);
+        }
+        page.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
+        error=Glass.text(this,"",13,Glass.TEXT_2,false);
+        error.setGravity(Gravity.CENTER);error.setPadding(0,dp(4),0,dp(4));
+        error.setVisibility(View.GONE);
+        error.setOnClickListener(x->choose(sequence?cover:active,sequence));
+        page.addView(error);
+        LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER);
+        if(fold){
+            dial=Glass.circle(this,R.drawable.ic_fold,52);
+            dial.setContentDescription(L.t("Посмотреть переход"));
+            dial.setOnClickListener(x->choose(cover,true));actions.addView(dial);
+        }
+        View ui=Glass.circle(this,R.drawable.ic_apps,52);
+        ui.setContentDescription(L.t("Часы и значки"));
+        ui.setOnClickListener(x->{
+            overlay=(overlay+1)%3;
+            ui.setSelected(overlay!=0);
+            if(cover!=null)cover.ui.invalidate();
+            if(inner!=null)inner.ui.invalidate();
+        });
+        actions.addView(ui);
+        View replay=Glass.circle(this,R.drawable.ic_refresh,52);
+        replay.setContentDescription(L.t("Повторить"));
+        replay.setOnClickListener(x->choose(sequence?cover:active,sequence));actions.addView(replay);
+        page.addView(actions);
+        if(pair!=null){
+            TextView get=Glass.pill(this,data.getStringExtra("action_label"),true);
+            get.setOnClickListener(x->{setResult(RESULT_OK,new Intent().putExtra("pair_id",pair));finish();});
+            page.addView(get,new LinearLayout.LayoutParams(-1,-2));
+        }
+        page.setOnApplyWindowInsetsListener((view,in)->{
+            Insets i=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+            page.setPadding(i.left+dp(18),i.top+dp(10),i.right+dp(18),i.bottom+dp(14));return in;
+        });
+        setContentView(page);
+    }
 
-        FrameLayout root = Glass.backdrop(this);
+    private TextView segment(LinearLayout row,String title,Panel p){
+        TextView t=Glass.text(this,title,14,Glass.WHITE,false);
+        t.setGravity(Gravity.CENTER);t.setPadding(0,dp(10),0,dp(10));
+        t.setOnClickListener(v->choose(p,false));row.addView(t,new LinearLayout.LayoutParams(0,-2,1));
+        return t;
+    }
 
-        // Верх: закрыть + название
-        LinearLayout top = new LinearLayout(this);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        View close = Glass.circle(this, R.drawable.ic_close, 48);
-        close.setOnClickListener(v -> finish());
-        top.addView(close);
-        LinearLayout titles = new LinearLayout(this);
-        titles.setOrientation(LinearLayout.VERTICAL);
-        titles.setPadding(Glass.dp(this, 14), 0, 0, 0);
-        TextView k = Glass.text(this, L.t("ПРЕДПРОСМОТР"), 11, Glass.TEXT_2, false);
-        k.setLetterSpacing(0.18f);
-        titles.addView(k);
-        titles.addView(Glass.title(this, title, 22));
-        top.addView(titles);
-        FrameLayout.LayoutParams tl = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
-        root.addView(top, tl);
+    private void mark(){
+        if(!fold)return;
+        for(TextView t:new TextView[]{first,last}){
+            boolean on=(t==first)==(active==cover);
+            t.setSelected(on);t.setTextColor(on?Glass.WHITE:Glass.TEXT_2);
+            t.setBackground(on?Glass.chrome(this,dp(22),true):null);
+        }
+        dial.setSelected(sequence);
+        dial.setBackground(sequence?Glass.chrome(this,dp(26),true):null);
+    }
 
-        // Макет телефона
-        device = new FrameLayout(this);
-        int rim = Glass.dp(this, 3);
-        device.setPadding(rim, rim, rim, rim);
-        device.setBackground(Glass.chrome(this, Glass.dp(this, 30), true));
-        screen = new FrameLayout(this);
-        screen.setBackgroundColor(0xFF000000);
-        Glass.roundClip(screen, Glass.dp(this, 27));
-        device.addView(screen, new FrameLayout.LayoutParams(-1, -1));
-        video = new TextureView(this);
-        video.setSurfaceTextureListener(this);
-        screen.addView(video, new FrameLayout.LayoutParams(-1, -1));
-        image = new ImageView(this);
-        image.setScaleType(ImageView.ScaleType.MATRIX);
-        screen.addView(image, new FrameLayout.LayoutParams(-1, -1));
-        still = new ImageView(this);
-        still.setScaleType(ImageView.ScaleType.MATRIX);
-        screen.addView(still, new FrameLayout.LayoutParams(-1, -1));
-        crease = new View(this);
-        crease.setBackgroundColor(0x33FFFFFF);
-        screen.addView(crease, new FrameLayout.LayoutParams(Math.max(1, Glass.dp(this, 1)), -1, Gravity.CENTER_HORIZONTAL));
-        crease.setAlpha(0f);
-        emptyText = Glass.text(this, L.t("Для этого экрана обоев нет"), 13, Glass.TEXT_2, false);
-        emptyText.setGravity(Gravity.CENTER);
-        screen.addView(emptyText, new FrameLayout.LayoutParams(-1, -1));
-        FrameLayout.LayoutParams dl = new FrameLayout.LayoutParams(1, 1, Gravity.CENTER);
-        root.addView(device, dl);
+    private void choose(Panel p,boolean both){
+        ++epoch;
+        active=p;sequence=both&&fold;mark();
+        error.setVisibility(View.GONE);
+        stage.position(p==inner?1:0);
+        if(cover!=null)cover.reset();
+        if(inner!=null)inner.reset();
+        if(!resumed)return;
+        p.prepare();
+        if(sequence)inner.prepare();
+    }
 
-        // Низ: раскрыть/сложить + повтор
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        toggle = Glass.orbPill(this, R.drawable.ic_screens, L.t("Раскрыть"));
-        toggle.setOnClickListener(v -> morphTo(Store.COVER.equals(current) ? Store.INNER : Store.COVER));
-        if(!solo&&!teaser)bar.addView(toggle, new LinearLayout.LayoutParams(0,-2,1f));
-        else bar.setGravity(Gravity.CENTER);
-        if(!teaser){
-            PhoneUi.Status status=PhoneUi.Status.get(this);
-            View overlay=new View(this){
-                protected void onDraw(android.graphics.Canvas c){
-                    PhoneUi.draw(c,PreviewActivity.this,getWidth(),getHeight(),current,showHome,status);
+    private void advance(){
+        if(!resumed||active==null||!active.ready||active.started)return;
+        if(sequence&&active==cover&&!inner.ready&&!inner.failed){cover.message.setText(L.t("Загружаем…"));return;}
+        active.message.setText("");
+        active.start();
+    }
+
+    private void completed(Panel p){
+        if(!resumed||p!=active||!sequence||p!=cover)return;
+        if(inner.failed){showError();return;}
+        active=inner;mark();
+        stage.open();
+    }
+    private void showError(){
+        error.setText(L.t("Не удалось загрузить. Нажмите ещё раз."));
+        error.setVisibility(View.VISIBLE);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle b){
+        super.onSaveInstanceState(b);
+        b.putBoolean("inner",active==inner);b.putBoolean("sequence",sequence);b.putInt("overlay",overlay);
+    }
+    @Override protected void onResume(){
+        super.onResume();resumed=true;
+        if(stage!=null)choose(sequence?cover:active,sequence);
+    }
+    @Override protected void onPause(){
+        resumed=false;++epoch;
+        if(stage!=null)stage.cancel();
+        if(cover!=null)cover.reset();
+        if(inner!=null)inner.reset();
+        super.onPause();
+    }
+    @Override public void onConfigurationChanged(android.content.res.Configuration c){
+        super.onConfigurationChanged(c);
+        if(stage!=null){stage.requestLayout();stage.requestApplyInsets();}
+    }
+    @Override protected void onDestroy(){
+        if(cover!=null)cover.dispose();
+        if(inner!=null)inner.dispose();
+        super.onDestroy();
+    }
+
+    // Draw the two halves of the same live inner view. The hinge moves towards
+    // the centre while the cover rotates away. Video crop stays fixed throughout.
+    private final class Stage extends FrameLayout {
+        float open;
+        ValueAnimator animation;
+        final Matrix project=new Matrix();
+        final float[] from=new float[8],to=new float[8];
+        Stage(){super(PreviewActivity.this);}
+        void cancel(){if(animation!=null)animation.cancel();animation=null;}
+        void position(float x){cancel();open=x;invalidate();}
+        void open(){
+            cancel();
+            animation=ValueAnimator.ofFloat(0,1);animation.setDuration(640);
+            animation.setInterpolator(new android.view.animation.PathInterpolator(.37f,0,.2f,1));
+            animation.addUpdateListener(x->{
+                open=(float)x.getAnimatedValue();
+                if(open>=.32f)advance();
+                invalidate();
+            });
+            animation.start();
+        }
+        protected void onMeasure(int ws,int hs){
+            int w=MeasureSpec.getSize(ws),h=MeasureSpec.getSize(hs);
+            setMeasuredDimension(w,h);
+            float max=inner!=null?inner.aspect:cover.aspect;
+            int height=Math.max(2,Math.min(h-dp(20),(int)((w-dp(6))/max)));
+            for(int i=0;i<getChildCount();i++){
+                Panel p=(Panel)getChildAt(i);
+                p.measure(MeasureSpec.makeMeasureSpec(Math.max(2,Math.round(height*p.aspect)),MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(height,MeasureSpec.EXACTLY));
+            }
+        }
+        protected void onLayout(boolean change,int l,int t,int r,int b){
+            for(int i=0;i<getChildCount();i++){
+                View v=getChildAt(i);v.layout(0,0,v.getMeasuredWidth(),v.getMeasuredHeight());
+            }
+        }
+        private void panel(Canvas c,Panel p,float a,float b,float x,float y,float tilt){
+            if(y-x<.5f)return;
+            float h=p.getHeight();
+            from[0]=from[6]=a;from[2]=from[4]=b;from[1]=from[3]=0;from[5]=from[7]=h;
+            to[0]=to[6]=x;to[2]=to[4]=y;to[1]=-tilt;to[7]=h+tilt;to[3]=0;to[5]=h;
+            project.setPolyToPoly(from,0,to,0,4);
+            c.save();c.concat(project);c.clipRect(a,0,b,h);
+            drawChild(c,p,getDrawingTime());
+            if(tilt>0)c.drawARGB(Math.min(85,(int)(tilt*1550/h)),0,0,0);
+            c.restore();
+        }
+        protected void dispatchDraw(Canvas c){
+            Panel p=open==0?cover:inner;
+            if(p==null)return;
+            float w=p.getWidth(),h=p.getHeight(),cx=getWidth()/2f;
+            c.save();c.translate(0,(getHeight()-h)*.5f);
+            if(fold&&(open<=0||open>=1)){
+                // TextureView creates its surface on its first hardware draw.
+                drawChild(c,open==0?inner:cover,getDrawingTime());
+                c.drawColor(Color.BLACK);
+            }
+            if(!fold||open<=0||open>=1){
+                c.translate(cx-w*.5f,0);drawChild(c,p,getDrawingTime());
+            }else{
+                float half=w*.5f,cos=(float)Math.cos(Math.PI*open);
+                float hinge=cx-half*.5f*(1-Math.max(0,-cos));
+                float tilt=h*.047f*(float)Math.sin(Math.PI*open);
+                panel(c,inner,half,w,hinge,hinge+half,0);
+                if(cos>0){
+                    float cw=cover.getWidth();
+                    panel(c,cover,0,cw,hinge,hinge+cos*(cw+(half-cw)*open),tilt);
+                }else panel(c,inner,0,half,hinge+half*cos,hinge,tilt);
+            }
+            c.restore();
+        }
+    }
+
+    private final class Panel extends FrameLayout implements TextureView.SurfaceTextureListener {
+        final String role,url;
+        final Lib.Item item;
+        final float aspect;
+        final TextureView video;
+        final FrameLayout content;
+        final ImageView poster;
+        final View ui;
+        final TextView message;
+        Lib.Slot slot;
+        Surface surface;
+        MediaPlayer player;
+        File demo;
+        Bitmap frame;
+        boolean ready,started,failed,wanted,loading;
+        int run;
+        Panel(String role,Lib.Item item,String url){
+            super(PreviewActivity.this);
+            this.role=role;this.item=item;this.url=url;
+            aspect=Store.aspect(getContext(),role);
+            slot=item==null?null:item.slot(role);
+            int pad=dp(2);setPadding(pad,pad,pad,pad);
+            setBackground(Glass.chrome(getContext(),dp(26),true));
+            FrameLayout glass=new FrameLayout(getContext());glass.setBackgroundColor(Color.BLACK);
+            Glass.roundClip(glass,dp(24));addView(glass,new LayoutParams(-1,-1));
+            content=new FrameLayout(getContext());glass.addView(content,new LayoutParams(-1,-1));
+            video=new TextureView(getContext());
+            video.setSurfaceTextureListener(this);
+            content.addView(video,new LayoutParams(-1,-1));
+            poster=new ImageView(getContext());poster.setScaleType(ImageView.ScaleType.MATRIX);
+            content.addView(poster,new LayoutParams(-1,-1));
+            ui=new View(getContext()){
+                protected void onDraw(Canvas c){
+                    if(overlay>0&&getWidth()>0)PhoneUi.draw(c,getContext(),getWidth(),getHeight(),role,overlay==2,status);
                 }
             };
-            showHome=getIntent().getBooleanExtra("icons",false);
-            overlay.setVisibility(showHome?View.VISIBLE:View.GONE);
-            screen.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
-            View clock=Glass.circle(this,R.drawable.ic_apps,48);
-            clock.setContentDescription(L.t("Часы и значки"));
-            clock.setOnClickListener(v->{
-                if(overlay.getVisibility()!=View.VISIBLE){showHome=false;overlay.setVisibility(View.VISIBLE);}
-                else if(!showHome)showHome=true;
-                else overlay.setVisibility(View.GONE);
-                overlay.invalidate();
+            glass.addView(ui,new LayoutParams(-1,-1));
+            message=Glass.text(getContext(),"",12,Glass.TEXT_2,false);message.setGravity(Gravity.CENTER);
+            glass.addView(message,new LayoutParams(-1,-1));
+            content.addOnLayoutChangeListener((view,l,t,r,b,ol,ot,orr,ob)->{
+                transform();
+                if(android.os.Build.VERSION.SDK_INT>=33&&Store.adjusted(adjustments))adjust();
             });
-            bar.addView(clock);
         }
-        View replay = Glass.circle(this, R.drawable.ic_refresh, 60);
-        ((LinearLayout.LayoutParams) replay.getLayoutParams()).leftMargin = Glass.dp(this, 12);
-        replay.setOnClickListener(v -> {
-            if(sequence && Store.INNER.equals(current))morphTo(Store.COVER);else playScreen(current);
-        });
-        bar.addView(replay);
-        FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        root.addView(bar, bl);
-
-        root.setOnApplyWindowInsetsListener((v, ins) -> {
-            android.graphics.Insets i = ins.getInsets(WindowInsets.Type.systemBars());
-            int m = Glass.dp(this, 20);
-            tl.setMargins(m, i.top + Glass.dp(this, 12), m, 0);
-            top.setLayoutParams(tl);
-            bl.setMargins(m, 0, m, i.bottom + Glass.dp(this, 20));
-            bar.setLayoutParams(bl);
-            int avail = getResources().getDisplayMetrics().heightPixels - i.top - i.bottom - Glass.dp(this, 260);
-            int availW = getResources().getDisplayMetrics().widthPixels - Glass.dp(this, 40);
-            deviceH = Math.max(1,Math.min(avail,Math.round(availW / (teaser?teaserAspect():Store.aspect(this,solo?Store.COVER:Store.INNER)))));
-            setDeviceWidth(widthFor(current));
-            return ins;
-        });
-        setContentView(root);
-        pageRoot = root;
-        lastDpi = getResources().getConfiguration().densityDpi;
-    }
-
-    private FrameLayout pageRoot;
-    private int lastDpi;
-
-    /** Сложили или разложили телефон — пересчитать макет под новый экран и проиграть заново, без перезапуска. */
-    @Override
-    public void onConfigurationChanged(android.content.res.Configuration nc) {
-        super.onConfigurationChanged(nc);
-        if (pageRoot == null || isFinishing()) return;
-        if (nc.densityDpi != lastDpi) { recreate(); return; }
-        pageRoot.requestApplyInsets();
-        pageRoot.post(() -> { if (!isFinishing()) playScreen(current); });
-    }
-
-    private boolean showHome;
-    private float teaserAspect(){return solo?288f/672f:520f/576f;}
-    private int widthFor(String s) {return Math.round(deviceH*(teaser?teaserAspect():Store.aspect(this,s)));}
-
-    private void setDeviceWidth(int w) {
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) device.getLayoutParams();
-        lp.width = w;
-        lp.height = deviceH;
-        device.setLayoutParams(lp);
-        device.post(this::applyTransforms);
-    }
-
-    // ---------- раскрытие / складывание ----------
-
-    private void morphTo(String target) {
-        if (morph != null) morph.cancel();
-        int from = device.getLayoutParams().width, to = widthFor(target);
-        current = target;
-        ((TextView) toggle.getChildAt(1)).setText(Store.COVER.equals(target) ? L.t("Раскрыть") : L.t("Сложить"));
-        crease.animate().alpha(Store.INNER.equals(target) ? 1f : 0f).setDuration(300).start();
-        playScreen(target);
-        morph = ValueAnimator.ofInt(from, to);
-        morph.setDuration(520);
-        morph.setInterpolator(new PathInterpolator(0.3f, 0f, 0.1f, 1f));
-        morph.addUpdateListener(a -> setDeviceWidth((int) a.getAnimatedValue()));
-        morph.start();
-    }
-
-    // Предпросмотр из каталога: видео проигрывается прямо по ссылке, без скачивания
-    private boolean remote;
-    private String coverUrl, innerUrl;
-
-    private void playRemote(String s) {
-        String url = Store.COVER.equals(s) ? coverUrl : innerUrl;
-        stopPlayer();
-        image.setVisibility(View.GONE);
-        still.setVisibility(View.GONE);
-        currentSlot = null;
-        emptyText.setText(url == null ? L.t("Для этого экрана обоев нет") : L.t("Загружаем…"));
-        emptyText.setVisibility(View.VISIBLE);
-        if (url == null || surface == null) return;
-        try {
-            MediaPlayer m = new MediaPlayer();
-            m.setDataSource(this,android.net.Uri.parse(url));
-            m.setSurface(surface);
-            m.setVolume(0f, 0f);
-            m.setOnPreparedListener(x -> {
-                Lib.Slot sl = new Lib.Slot();
-                sl.type = "video";
-                sl.w = x.getVideoWidth();
-                sl.h = x.getVideoHeight();
-                currentSlot = sl;
-                applyTransforms();
-                emptyText.setVisibility(View.GONE);
-                x.start();
-                float sp = Store.speed(Store.prefs(this));
-                if (Math.abs(sp - 1f) > 0.01f) x.setPlaybackParams(x.getPlaybackParams().setSpeed(sp));
+        private void adjust(){
+            android.graphics.RuntimeShader sh=new android.graphics.RuntimeShader(LiveShot.ADJUST_AGSL);
+            float[] x=adjustments;
+            sh.setFloatUniform("a0",x[0],x[1],x[2]);sh.setFloatUniform("a1",x[3],x[4],x[5]);
+            sh.setFloatUniform("a2",x[6],x[7],x[8]);
+            sh.setFloatUniform("size",Math.max(1,content.getWidth()),Math.max(1,content.getHeight()));
+            content.setRenderEffect(RenderEffect.createRuntimeShaderEffect(sh,"image"));
+        }
+        void reset(){
+            wanted=false;loading=false;started=false;ready=false;failed=false;
+            run=-1;
+            poster.animate().cancel();poster.setAlpha(1f);poster.setVisibility(VISIBLE);
+            message.setText("");
+            MediaPlayer old=player;player=null;
+            if(old!=null)UnfoldWallpaperService.media().post(()->{try{old.release();}catch(Exception ignored){}});
+        }
+        void dispose(){if(demo!=null)demo.delete();}
+        void fail(){
+            failed=true;message.setText(L.t("Не удалось загрузить видео"));
+            if(active==this)showError();else advance();
+        }
+        void prepare(){
+            run=epoch;wanted=true;
+            message.setText(L.t("Загружаем…"));
+            if(frame!=null){poster.setImageBitmap(frame);transform();message.setText("");}
+            load();
+        }
+        void load(){
+            if(!wanted||!resumed||loading||surface==null||player!=null||ready||failed)return;
+            loading=true;
+            int request=run;
+            boolean local=item!=null;
+            File saved=demo;
+            boolean movie=!local||slot.video();
+            Bitmap known=frame;
+            Bg.run(()->{
+                File temp=null;
+                try{
+                    File file=local?Lib.source(getContext(),item,slot):saved;
+                    if(!local&&pair!=null&&(file==null||!file.exists())){
+                        temp=File.createTempFile("ff-preview-",".mp4",getCacheDir());
+                        Catalog.download(url,temp,null);file=temp;
+                    }
+                    Bitmap pic=known;
+                    if(pic==null&&local)pic=Lib.decode(movie?Lib.still(getContext(),item,slot,"start"):file,1440);
+                    if(pic==null&&file!=null&&movie){
+                        android.media.MediaMetadataRetriever r=new android.media.MediaMetadataRetriever();
+                        try{
+                            r.setDataSource(file.getPath());
+                            pic=r.getScaledFrameAtTime(0,android.media.MediaMetadataRetriever.OPTION_CLOSEST,1024,1024);
+                        }finally{r.release();}
+                    }
+                    final File data=file,fresh=temp;
+                    final Bitmap still=pic;
+                    runOnUiThread(()->{
+                        if(request!=epoch||run!=request||!resumed){
+                            if(fresh!=null)fresh.delete();
+                            return;
+                        }
+                        loading=false;
+                        if(fresh!=null)demo=fresh;
+                        frame=still;
+                        if(frame!=null){
+                            poster.setImageBitmap(frame);message.setText("");
+                            if(slot==null){slot=new Lib.Slot();slot.w=frame.getWidth();slot.h=frame.getHeight();}
+                            transform();
+                        }
+                        if(!movie){
+                            if(frame==null){fail();return;}
+                            ready=true;advance();return;
+                        }
+                        if(surface==null)return;
+                        try{
+                            MediaPlayer m=new MediaPlayer();player=m;
+                            if(data!=null)m.setDataSource(data.getAbsolutePath());else m.setDataSource(url);
+                            m.setSurface(surface);m.setVolume(0,0);
+                            m.setOnPreparedListener(x->{
+                                if(player!=x||run!=epoch)return;
+                                if(item==null){
+                                    slot=new Lib.Slot();slot.w=x.getVideoWidth();slot.h=x.getVideoHeight();
+                                }
+                                transform();message.setText("");ready=true;advance();
+                            });
+                            m.setOnCompletionListener(x->{if(player==x&&run==epoch)completed(this);});
+                            m.setOnErrorListener((x,what,extra)->{if(player==x&&run==epoch)fail();return true;});
+                            m.prepareAsync();
+                        }catch(Exception ex){fail();}
+                    });
+                }catch(Exception ex){
+                    if(temp!=null)temp.delete();
+                    runOnUiThread(()->{if(run==request&&epoch==request)fail();});
+                }
             });
-            m.setOnErrorListener((x, w, e) -> { emptyText.setText(L.t("Не удалось загрузить видео")); return true; });
-            m.prepareAsync();
-            player = m;
-        } catch (Throwable e) {
-            emptyText.setText(L.t("Не удалось загрузить видео"));
         }
-    }
-
-    private void playScreen(String s) {
-        if (remote) { playRemote(s); return; }
-        Lib.Slot slot = item.slot(s);
-        stopPlayer();
-        emptyText.setText(L.t("Для этого экрана обоев нет"));
-        emptyText.setVisibility(slot == null ? View.VISIBLE : View.GONE);
-        if (slot == null) { still.setImageDrawable(null); image.setImageDrawable(null); return; }
-        crop = slot.crop;
-        if (slot.video()) {
-            image.setVisibility(View.GONE);
-            Bitmap st = Lib.decode(Lib.still(this, item, slot, "start"), 1600);
-            still.setImageBitmap(st);
-            still.setAlpha(1f);
-            still.setVisibility(View.VISIBLE);
-            videoW = slot.w;
-            videoH = slot.h;
-            startVideo(Lib.source(this, item, slot));
-        } else {
-            still.setVisibility(View.GONE);
-            image.setVisibility(View.VISIBLE);
-            image.setImageBitmap(Lib.decode(Lib.source(this, item, slot), 2400));
-            videoW = slot.w;
-            videoH = slot.h;
-            image.setAlpha(0f);
-            image.setScaleX(1.12f);
-            image.setScaleY(1.12f);
-            image.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(900)
-                    .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f)).start();
+        void start(){
+            started=true;
+            if(player==null){
+                int request=epoch;
+                postDelayed(()->{if(run==request&&epoch==request)completed(this);},900);return;
+            }
+            try{
+                player.start();
+                float speed=Store.speed(Store.prefs(getContext()));
+                if(Math.abs(speed-1f)>.01f)try{player.setPlaybackParams(player.getPlaybackParams().setSpeed(speed));}catch(Exception ignored){}
+            }catch(Exception e){fail();}
         }
-        currentSlot = slot;
-        applyTransforms();
-    }
-
-    private Lib.Slot currentSlot;
-
-    private void startVideo(File f) {
-        if (surface == null) return;
-        try {
-            MediaPlayer m = new MediaPlayer();
-            m.setDataSource(f.getAbsolutePath());
-            if(sequence && Store.COVER.equals(current) && item.inner!=null)
-                m.setOnCompletionListener(mp->{if(player==mp&&!isFinishing()&&Store.COVER.equals(current))morphTo(Store.INNER);});
-            m.setSurface(surface);
-            m.setVolume(0f, 0f);
-            m.setOnPreparedListener(x -> {
-                x.start();
-                float sp = Store.speed(Store.prefs(this));
-                if (Math.abs(sp - 1f) > 0.01f) x.setPlaybackParams(x.getPlaybackParams().setSpeed(sp));
-            });
-            m.prepareAsync();
-            player = m;
-        } catch (Throwable ignored) { }
-    }
-
-    private void stopPlayer() {
-        if (player != null) {
-            android.media.MediaPlayer old = player;
-            old.setOnCompletionListener(null);
-            old.setOnPreparedListener(null);
-            player = null;
-            UnfoldWallpaperService.media().post(() -> { try { old.release(); } catch (Throwable ignored) { } });
+        void transform(){
+            int w=video.getWidth(),h=video.getHeight();
+            if(slot==null||w<1||h<1)return;
+            float[] c=Lib.effectiveCrop(slot,(float)w/h);
+            float sx=1/(c[2]-c[0]),sy=1/(c[3]-c[1]);
+            Matrix m=new Matrix();m.setScale(sx,sy);m.postTranslate(-c[0]*w*sx,-c[1]*h*sy);
+            video.setTransform(m);
+            if(poster.getDrawable()!=null){
+                m.setScale(sx*w/poster.getDrawable().getIntrinsicWidth(),sy*h/poster.getDrawable().getIntrinsicHeight());
+                m.postTranslate(-c[0]*w*sx,-c[1]*h*sy);poster.setImageMatrix(m);
+            }
         }
-    }
-
-    /** Показать нужную часть кадра (обрезку), как на настоящем экране. */
-    private void applyTransforms() {
-        if (currentSlot == null) return;
-        int vw = screen.getWidth(), vh = screen.getHeight();
-        if (vw == 0 || vh == 0) return;
-        float[] c = Lib.effectiveCrop(currentSlot, (float) vw / vh);
-        // видео: TextureView растягивает кадр на весь вид — масштабируем нужную область
-        Matrix m = new Matrix();
-        float sx = 1f / (c[2] - c[0]), sy = 1f / (c[3] - c[1]);
-        m.setScale(sx, sy);
-        m.postTranslate(-c[0] * vw * sx, -c[1] * vh * sy);
-        video.setTransform(m);
-        // картинки и стоп-кадр: та же область
-        for (ImageView iv : new ImageView[]{still, image}) {
-            if (iv.getDrawable() == null) continue;
-            int bw = iv.getDrawable().getIntrinsicWidth(), bh = iv.getDrawable().getIntrinsicHeight();
-            Matrix im = new Matrix();
-            float ix = vw / ((c[2] - c[0]) * bw), iy = vh / ((c[3] - c[1]) * bh);
-            im.setScale(ix, iy);
-            im.postTranslate(-c[0] * bw * ix, -c[1] * bh * iy);
-            iv.setImageMatrix(im);
+        public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){surface=new Surface(t);load();}
+        public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){transform();}
+        public void onSurfaceTextureUpdated(SurfaceTexture t){
+            if(wanted&&started&&player!=null&&poster.getVisibility()==VISIBLE)poster.setVisibility(GONE);
         }
-    }
-
-    // ---------- TextureView ----------
-
-    @Override
-    public void onSurfaceTextureAvailable(SurfaceTexture st, int w, int h) {
-        surface = new Surface(st);
-        playScreen(current);
-    }
-
-    @Override
-    public void onSurfaceTextureSizeChanged(SurfaceTexture st, int w, int h) { applyTransforms(); }
-
-    @Override
-    public boolean onSurfaceTextureDestroyed(SurfaceTexture st) {
-        stopPlayer();                                    // плеер освобождается в потоке плееров…
-        Surface sf = surface;
-        surface = null;
-        // …поверхность — после него, там же
-        UnfoldWallpaperService.media().post(() -> {
-            if (sf != null) try { sf.release(); } catch (Throwable ignored) { }
-            try { st.release(); } catch (Throwable ignored) { }
-        });
-        return false;
-    }
-
-    @Override
-    public void onSurfaceTextureUpdated(SurfaceTexture st) {
-        // Первый кадр видео пришёл — убираем стоп-кадр
-        if (still.getVisibility() == View.VISIBLE && still.getAlpha() == 1f && player != null) {
-            still.animate().alpha(0f).setDuration(120).withEndAction(() -> still.setVisibility(View.GONE)).start();
+        public boolean onSurfaceTextureDestroyed(SurfaceTexture t){
+            boolean again=wanted;
+            reset();surfaceRelease(t);
+            if(again&&resumed)prepare();
+            return false;
         }
-    }
-
-    @Override
-    protected void onPause() {
-        super.onPause();
-        stopPlayer();
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (surface != null) playScreen(current);
+        void surfaceRelease(SurfaceTexture t){
+            Surface s=surface;surface=null;
+            UnfoldWallpaperService.media().post(()->{if(s!=null)s.release();t.release();});
+        }
     }
 }

@@ -23,6 +23,8 @@ def make(x):
     c,i,p=[local(x[k]) for k in ('cover','inner','phone')]
     def clip(inputs,filter,key):
         name='quick13_'+x['id']+'_'+key+'.mp4'
+        if key in ('cover_preview','inner_preview'):
+            name='demo14_'+x['id']+'_'+key.split('_')[0]+'.mp4'
         f=assets/name
         if not f.exists() or not f.stat().st_size:
             sp.run([ff,'-v','error','-y',*sum((['-threads','2','-i',v] for v in inputs),[]),'-filter_complex_threads','2','-filter_complex',filter,'-an','-c:v','libx264','-preset','fast','-threads','3','-crf','24','-maxrate','690k','-bufsize','770k','-movflags','+faststart',f],check=True)
@@ -31,6 +33,8 @@ def make(x):
     # Match the pixel scale at the join and let the width expand against black.
     clip([c,i],'[0:v]fps=30,scale=248:576:flags=lanczos,setsar=1,pad=520:576:136:0,setpts=PTS-STARTPTS[a];[1:v]fps=30,scale=520:576:flags=lanczos,setsar=1,setpts=PTS-STARTPTS[b];[a][b]concat=n=2:v=1:a=0,format=yuv420p','preview')
     clip([p],'[0:v]fps=30,scale=288:672:flags=lanczos,setsar=1,format=yuv420p','phone_preview')
+    for k,size in [('cover','276:640'),('inner','576:640')]:
+        clip([c if k=='cover' else i],f'[0:v]fps=30,scale={size}:flags=lanczos,setsar=1,format=yuv420p',k+'_preview')
     x.setdefault('work',re.sub(r'_(?:v|bl)?[0-9]+=c.stat().st_size,inner_bytes=i.stat().st_size,phone_bytes=p.stat().st_size)
     print(x['id'],flush=True)
 with concurrent.futures.ThreadPoolExecutor(3) as pool:

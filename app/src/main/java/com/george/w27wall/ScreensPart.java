@@ -256,7 +256,6 @@ abstract class ScreensPart extends HostBase {
 
     boolean mockLock, tintOpen;
     final java.util.WeakHashMap<View, Boolean> toolLit = new java.util.WeakHashMap<>();
-    boolean unfolding;
 
     /** Вид инструмента как у вкладок: включён — хромированная сфера с кольцом, выключен — просто значок. */
     void paintTool(View v, boolean on) {
@@ -309,253 +308,19 @@ abstract class ScreensPart extends HostBase {
         return r;
     }
 
-    /**
-     * «Раскрытие» как у настоящего Fold: экран сменяется моделью сложенного телефона с обоями внешнего экрана,
-     * затем передняя половина поворачивается на петле, раскрывая внутренний экран, и играет его анимация.
-     */
-    void playUnfold(FrameLayout root, View frame, LiveShot shot, int fw, int fh, int topH, Lib.Item draft) {
-        if (unfolding) return;
-        unfolding = true;
-        Lib.Item ci = draft!=null&&draft.cover!=null?draft:Lib.get(this, prefs.getString(Store.activeKey(Store.COVER), null));
-        Lib.Item ii = draft!=null?draft:Lib.get(this, prefs.getString(Store.activeKey(Store.INNER), null));
-        // Слой поверх обоев (время, значки, затемнение) снимаем сейчас — в модели телефона он будет сразу,
-        // а не «доезжать» отдельным кадром после раскрытия
-        android.graphics.Bitmap over = null;
-        try {
-            over = android.graphics.Bitmap.createBitmap(Math.max(1, shot.getWidth()), Math.max(1, shot.getHeight()), android.graphics.Bitmap.Config.ARGB_8888);
-            shot.drawOverlays(new android.graphics.Canvas(over));
-        } catch (Throwable ignored) { }
-        android.graphics.Bitmap fOver = over;
-        boolean homeUi = shot.homeUi();
-        PhoneUi.Status st = PhoneUi.Status.get(this);
-        Bg.run(() -> {
-            android.graphics.Bitmap cov = null, inn = null;
-            try {
-                if (ci != null && ci.cover != null) cov = Lib.preview(this, ci, ci.cover, Store.COVER, 900);
-                if (ii != null && ii.inner != null) inn = ii.inner.video()
-                        ? cropTo(Lib.decode(Lib.still(this, ii, ii.inner, "start"), 1400), ii.inner, Store.INNER)
-                        : Lib.preview(this, ii, ii.inner, Store.INNER, 1400);
-            } catch (Throwable ignored) { }
-            // внутренний: обои + слой (время, значки); внешний: обои + время на том же уровне
-            if (inn != null && fOver != null) {
-                android.graphics.Bitmap comp = android.graphics.Bitmap.createBitmap(fOver.getWidth(), fOver.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
-                android.graphics.Canvas cc = new android.graphics.Canvas(comp);
-                cc.drawBitmap(inn, null, new android.graphics.Rect(0, 0, comp.getWidth(), comp.getHeight()), new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
-                cc.drawBitmap(fOver, 0, 0, null);
-                inn = comp;
-            }
-            if (cov != null) {                       // внешний экран в модели — с тем же интерфейсом телефона
-                android.graphics.Bitmap cc2 = cov.copy(android.graphics.Bitmap.Config.ARGB_8888, true);
-                PhoneUi.draw(new android.graphics.Canvas(cc2), this, cc2.getWidth(), cc2.getHeight(), Store.COVER, homeUi, st);
-                cov = cc2;
-            }
-            android.graphics.Bitmap fc = cov, fi = inn;
-            runOnUiThread(() -> {
-                if (fi == null || !root.isAttachedToWindow()) { unfolding = false; shot.play(); return; }
-                runUnfold(root, frame, shot, fw, fh, topH, fc, fi);
-            });
-        });
-    }
-
-    private android.graphics.Bitmap cropTo(android.graphics.Bitmap full, Lib.Slot s, String screen) {
-        if (full == null) return null;
-        float[] k = Lib.effectiveCrop(s, Store.aspect(this, screen));
-        int l = Math.round(k[0] * full.getWidth()), t = Math.round(k[1] * full.getHeight());
-        int r = Math.max(l + 2, Math.round(k[2] * full.getWidth())), b = Math.max(t + 2, Math.round(k[3] * full.getHeight()));
-        return android.graphics.Bitmap.createBitmap(full, l, t, Math.min(r, full.getWidth()) - l, Math.min(b, full.getHeight()) - t);
-    }
-
-    private void runUnfold(FrameLayout root, View frame, LiveShot shot, int fw, int fh, int topH,
-                           android.graphics.Bitmap cover, android.graphics.Bitmap inner) {
-        float dens = getResources().getDisplayMetrics().density;
-        int half = fw / 2, rad = dp(26), pad = dp(3);
-        float fs = frame.getScaleX();                      // если открыт «Тон», экран уменьшен — модель того же размера
-
-        FrameLayout phone = new FrameLayout(this);          // весь телефон; в сложенном виде — только правая половина
-        phone.setClipChildren(false);
-        phone.setClipToPadding(false);
-        FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(fw, fh, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        pl.topMargin = topH;
-        root.setClipChildren(false);
-        root.addView(phone, root.indexOfChild(frame) + 1, pl);
-
-        // внутренний экран — две половины в хромированной рамке, внешние углы скруглены
-        int bw = inner.getWidth() / 2;
-        View right = halfPanel(roundPart(inner, new android.graphics.Rect(bw, 0, inner.getWidth(), inner.getHeight()),
-                fw - half - pad, fh - 2 * pad, rad - pad, false), false, rad);
-        FrameLayout.LayoutParams rl = new FrameLayout.LayoutParams(fw - half, fh);
-        rl.leftMargin = half;
-        phone.addView(right, rl);
-        View rightDark = new View(this);                    // экран ещё «спит» и загорается при раскрытии
-        rightDark.setBackgroundColor(0xFF000000);
-        rightDark.setAlpha(0.92f);
-        phone.addView(rightDark, new FrameLayout.LayoutParams(rl));
-
-        FrameLayout left = new FrameLayout(this);
-        left.addView(halfPanel(roundPart(inner, new android.graphics.Rect(0, 0, bw, inner.getHeight()),
-                half - pad, fh - 2 * pad, rad - pad, true), true, rad), new FrameLayout.LayoutParams(-1, -1));
-        View leftDark = new View(this);
-        leftDark.setBackgroundColor(0xFF000000);
-        left.addView(leftDark, new FrameLayout.LayoutParams(-1, -1));
-        left.setPivotX(half);
-        left.setPivotY(fh / 2f);
-        left.setCameraDistance(7000 * dens);
-        left.setRotationY(90);
-        left.setVisibility(View.INVISIBLE);
-        phone.addView(left, new FrameLayout.LayoutParams(half, fh));
-
-        // сложенный телефон: корпус, внешний экран с обоями, камера
-        FrameLayout body = new FrameLayout(this);
-        body.setBackground(Glass.chrome(this, rad, true));
-        body.setPadding(pad, pad, pad, pad);
-        android.widget.ImageView cv = new android.widget.ImageView(this);
-        cv.setImageBitmap(roundAll(cover, fw - half - 2 * pad, fh - 2 * pad, rad - pad));
-        body.addView(cv, new FrameLayout.LayoutParams(-1, -1));
-        View cam = new View(this);
-        android.graphics.drawable.GradientDrawable cg = new android.graphics.drawable.GradientDrawable();
-        cg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        cg.setColor(0xFF000000);
-        cg.setStroke(dp(1), 0x33FFFFFF);
-        cam.setBackground(cg);
-        FrameLayout.LayoutParams caml = new FrameLayout.LayoutParams(dp(8), dp(8), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        caml.topMargin = dp(10);
-        body.addView(cam, caml);
-        View bodyShade = new View(this);                     // корпус темнеет, отворачиваясь от света
-        bodyShade.setBackgroundColor(0xFF000000);
-        bodyShade.setAlpha(0f);
-        body.addView(bodyShade, new FrameLayout.LayoutParams(-1, -1));
-        View glint = new View(this);                         // блик, пробегающий по стеклу
-        glint.setBackground(new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0x00FFFFFF, 0x30FFFFFF, 0x00FFFFFF}));
-        FrameLayout.LayoutParams gl = new FrameLayout.LayoutParams(Math.max(1, half / 2), -1);
-        body.addView(glint, gl);
-        glint.setTranslationX(-half);
-        body.setPivotX(0);
-        body.setPivotY(fh / 2f);
-        body.setCameraDistance(7000 * dens);
-        FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(fw - half, fh);
-        bl.leftMargin = half;
-        phone.addView(body, bl);
-
-        View spine = new View(this);                         // петля на сгибе
-        android.graphics.drawable.GradientDrawable sg = new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xFF3A3A3E, 0xFFE6E6EA, 0xFF6E6E73});
-        sg.setCornerRadius(dp(3));
-        spine.setBackground(sg);
-        FrameLayout.LayoutParams spl = new FrameLayout.LayoutParams(dp(5), fh - dp(36));
-        spl.leftMargin = half - dp(4);
-        spl.topMargin = dp(18);
-        phone.addView(spine, spl);
-
-        phone.setPivotX(fw / 2f);
-        phone.setPivotY(fh / 2f);
-        phone.setCameraDistance(9000 * dens);
-        phone.setAlpha(0f);
-
-        android.view.animation.PathInterpolator outE = new android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f);
-        android.view.animation.PathInterpolator inOut = new android.view.animation.PathInterpolator(0.45f, 0f, 0.15f, 1f);
-        android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(0f, 2600f);
-        va.setDuration(2600);
-        va.setInterpolator(new android.view.animation.LinearInterpolator());
-        boolean[] played = {false};
-        va.addUpdateListener(x -> {
-            float t = (float) x.getAnimatedValue();
-            // 1) живой экран уходит
-            float a = seg(t, 0, 300);
-            frame.setAlpha(t < 2150 ? 1f - a : seg(t, 2150, 2450));
-            float fsK = t < 2150 ? 1f - 0.06f * outE.getInterpolation(a) : 0.94f + 0.06f * outE.getInterpolation(seg(t, 2150, 2450));
-            frame.setScaleX(fs * fsK);
-            frame.setScaleY(fs * fsK);
-            // 2) появляется сложенный телефон, слегка повёрнутый
-            float b = outE.getInterpolation(seg(t, 150, 700));
-            float p = inOut.getInterpolation(seg(t, 850, 2150));
-            float s = fs * (0.86f + 0.14f * b);
-            phone.setScaleX(s);
-            phone.setScaleY(s);
-            phone.setTranslationY(dp(30) * (1f - b));
-            phone.setTranslationX(-half / 2f * (1f - p) * fs);
-            phone.setRotationY((-26f + 12f * b) * (1f - p));
-            phone.setAlpha(t < 2150 ? b : 1f - seg(t, 2200, 2500));
-            spine.setAlpha(1f - seg(p, 0.6f, 1f));
-            // 3) раскрытие на петле
-            if (p < 0.5f) {
-                body.setVisibility(View.VISIBLE);
-                left.setVisibility(View.INVISIBLE);
-                body.setRotationY(-180f * p);
-                bodyShade.setAlpha(Math.min(0.7f, p * 1.5f));
-            } else {
-                body.setVisibility(View.INVISIBLE);
-                left.setVisibility(View.VISIBLE);
-                float q = (p - 0.5f) * 2f;
-                left.setRotationY(90f * (1f - q));
-                leftDark.setAlpha(0.75f * (1f - q));
-            }
-            glint.setTranslationX(-half + (half * 2.2f) * seg(t, 300, 1100));
-            rightDark.setAlpha(0.92f * (1f - seg(p, 0.15f, 0.95f)));
-            if (t >= 2150 && !played[0]) { played[0] = true; shot.play(); }
-        });
-        va.addListener(new android.animation.AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(android.animation.Animator an) {
-                frame.setAlpha(1f);
-                frame.setScaleX(fs);
-                frame.setScaleY(fs);
-                root.removeView(phone);
-                unfolding = false;
-            }
-        });
-        va.start();
-    }
-
-    private static float seg(float t, float a, float b) {
-        return t <= a ? 0f : t >= b ? 1f : (t - a) / (b - a);
-    }
-
-    /** Половина внутреннего экрана: хромированная рамка, скруглены только внешние углы. */
-    private View halfPanel(android.graphics.Bitmap img, boolean leftSide, int rad) {
-        float r = rad;
-        float[] radii = leftSide ? new float[]{r, r, 0, 0, 0, 0, r, r} : new float[]{0, 0, r, r, r, r, 0, 0};
-        android.graphics.drawable.GradientDrawable rim = new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xFFF2F2F4, 0xFF8A8A8F, 0xFFD8D8DC});
-        rim.setCornerRadii(radii);
-        FrameLayout f = new FrameLayout(this);
-        f.setBackground(rim);
-        int pad = dp(3);
-        f.setPadding(leftSide ? pad : 0, pad, leftSide ? 0 : pad, pad);
-        android.widget.ImageView iv = new android.widget.ImageView(this);
-        iv.setImageBitmap(img);
-        f.addView(iv, new FrameLayout.LayoutParams(-1, -1));
-        return f;
-    }
-
-    /** Часть картинки в точный размер (с обрезкой по центру), скруглены только внешние углы. */
-    private android.graphics.Bitmap roundPart(android.graphics.Bitmap src, android.graphics.Rect part, int w, int h, float r, boolean leftSide) {
-        android.graphics.Bitmap out = android.graphics.Bitmap.createBitmap(Math.max(1, w), Math.max(1, h), android.graphics.Bitmap.Config.ARGB_8888);
-        android.graphics.Canvas c = new android.graphics.Canvas(out);
-        android.graphics.Path path = new android.graphics.Path();
-        float[] radii = leftSide ? new float[]{r, r, 0, 0, 0, 0, r, r} : new float[]{0, 0, r, r, r, r, 0, 0};
-        path.addRoundRect(new android.graphics.RectF(0, 0, w, h), radii, android.graphics.Path.Direction.CW);
-        c.clipPath(path);
-        c.drawColor(0xFF0A0A0C);
-        c.drawBitmap(src, part, new android.graphics.Rect(0, 0, w, h), new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
-        return out;
-    }
-
-    private android.graphics.Bitmap roundAll(android.graphics.Bitmap src, int w, int h, float r) {
-        android.graphics.Bitmap out = android.graphics.Bitmap.createBitmap(Math.max(1, w), Math.max(1, h), android.graphics.Bitmap.Config.ARGB_8888);
-        android.graphics.Canvas c = new android.graphics.Canvas(out);
-        android.graphics.Path path = new android.graphics.Path();
-        path.addRoundRect(new android.graphics.RectF(0, 0, w, h), r, r, android.graphics.Path.Direction.CW);
-        c.clipPath(path);
-        c.drawColor(0xFF0A0A0C);
-        if (src != null) {                                   // по центру, с обрезкой — как обои на экране
-            float k = Math.max(w / (float) src.getWidth(), h / (float) src.getHeight());
-            float dw = src.getWidth() * k, dh = src.getHeight() * k;
-            c.drawBitmap(src, null, new android.graphics.RectF((w - dw) / 2f, (h - dh) / 2f, (w + dw) / 2f, (h + dh) / 2f),
-                    new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
+    private void previewOpening(Lib.Item draft,boolean lock,boolean home,float[] adjustments){
+        String[] ids=new String[2];
+        int i=0;
+        for(String role:new String[]{Store.COVER,Store.INNER}){
+            String id=prefs.getString(Store.activeKey(role),null);
+            if(lock)id=prefs.getString(Store.lockKey(role),id);
+            if(draft!=null&&draft.slot(role)!=null)id=draft.id;
+            ids[i++]=id;
         }
-        return out;
+        Intent intent=new Intent(this,PreviewActivity.class);
+        intent.putExtra("cover_id",ids[0]).putExtra("inner_id",ids[1]).putExtra("sequence",true)
+                .putExtra("icons",home).putExtra("clock",!home).putExtra("adjust",adjustments.clone());
+        startActivity(intent);
     }
     java.util.List<Runnable> fxPaints;
 
@@ -856,7 +621,7 @@ abstract class ScreensPart extends HostBase {
         FrameLayout.LayoutParams tipl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         tipl.bottomMargin = dp(26 + 64 + 10);
         Runnable hideTip = () -> tip.animate().alpha(0f).translationY(dp(6)).setDuration(200).start();
-        int nTools = Store.INNER.equals(screen) && Store.foldable(this) ? 7 : 6;
+        int nTools = Store.foldable(this) ? 7 : 6;
         int slotW = Math.min(dp(52), (W - dp(36)) / nTools);
         java.util.function.BiFunction<Integer, String, View> tool = (icon, label) -> {
             FrameLayout b = new FrameLayout(this);
@@ -901,7 +666,7 @@ abstract class ScreensPart extends HostBase {
         };
         View prev = tool.apply(R.drawable.ic_back, L.t("Назад"));
         View play = tool.apply(R.drawable.ic_play, L.t("Анимация"));
-        View unfold = Store.INNER.equals(screen) && Store.foldable(this) ? tool.apply(R.drawable.ic_fold, L.t("Раскрытие")) : null;
+        View unfold = Store.foldable(this) ? tool.apply(R.drawable.ic_fold, L.t("Раскрытие")) : null;
         View icons = tool.apply(R.drawable.ic_apps, L.t("Рабочий стол"));
         View toneB = tool.apply(R.drawable.ic_sliders, L.t("Настройка"));
         View more = tool.apply(R.drawable.ic_plus, L.t("Ещё"));
@@ -919,7 +684,9 @@ abstract class ScreensPart extends HostBase {
         root.addView(tip, tipl);
 
         play.setOnClickListener(v -> shot.play());
-        if (unfold != null) { final int ufw = fw, ufh = fh; unfold.setOnClickListener(v -> playUnfold(root, frame, shot, ufw, ufh, topH, trial[0])); }
+        if(unfold!=null)unfold.setOnClickListener(v->{
+            shot.stop();previewOpening(trial[0],lockView[0],shot.homeUi(),values);
+        });
         icons.setOnClickListener(v -> {
             boolean on = !prefs.getBoolean("mock_icons", false);
             prefs.edit().putBoolean("mock_icons", on).apply();

@@ -39,6 +39,8 @@ abstract class SettingsPart extends LibraryPart {
     void buildSettings(LinearLayout col) {
         if ("animation".equals(sub)) { buildAnimationPage(col); return; }
         if ("effects".equals(sub)) { buildEffectsPage(col); return; }
+        if ("rotation".equals(sub)){buildRotationPage(col);return;}
+        if ("storage".equals(sub)){buildStoragePage(col);return;}
         if ("system".equals(sub)) { buildSystemPage(col); return; }
 
         TextView v = Glass.text(this, L.t("Версия ") + Updater.installedName(this), 14, Glass.TEXT_2, false);
@@ -58,6 +60,11 @@ abstract class SettingsPart extends LibraryPart {
         main.addView(settingsRow(R.drawable.ic_play, L.t("Анимация"), animationSummary(), () -> openSub("animation")));
         main.addView(Glass.divider(this));
         main.addView(settingsRow(R.drawable.ic_sparkle, L.t("Эффекты"), effectsSummary(), () -> openSub("effects")));
+        main.addView(Glass.divider(this));
+        main.addView(settingsRow(R.drawable.ic_clock,L.t("Смена обоев"),
+                prefs.getBoolean(Store.SYS_ROTATE,false)?L.t("По расписанию"):L.t("Вручную"),()->openSub("rotation")));
+        main.addView(Glass.divider(this));
+        main.addView(settingsRow(R.drawable.ic_download,L.t("Хранилище"),L.t("Обои и кэш миниатюр"),()->openSub("storage")));
         main.addView(Glass.divider(this));
         main.addView(settingsRow(R.drawable.ic_screens, L.t("Система"), systemSummary(), () -> openSub("system")));
         col.addView(main, lp(20));
@@ -197,9 +204,8 @@ abstract class SettingsPart extends LibraryPart {
     String systemSummary() {
         java.util.List<String> on = new java.util.ArrayList<>();
         if (prefs.getBoolean(Store.SYS_COLORS, true)) on.add(L.t("цвета под обои"));
-        if (prefs.getBoolean(Store.SYS_ROTATE, false)) on.add(L.t("смена по расписанию"));
         if (prefs.getBoolean(Store.SYS_SAVER, false)) on.add(L.t("экономия заряда"));
-        if (on.isEmpty()) return L.t("Кнопка в шторке, цвета, расписание");
+        if (on.isEmpty()) return L.t("Кнопка в шторке, цвета, экономия заряда");
         String j = String.join(", ", on);
         return Character.toUpperCase(j.charAt(0)) + j.substring(1);
     }
@@ -305,6 +311,7 @@ abstract class SettingsPart extends LibraryPart {
         int side = col.getPaddingLeft();
         // высота экрана без заголовка (~74dp), подписи под макетом (~30dp) и нижней панели (отступ страницы)
         int avail = dm.heightPixels - col.getPaddingTop() - insetBottom - dp(110) - dp(74) - dp(30);   // 110 — плавающая панель
+        if(Store.foldable(this))avail=Math.max(dp(180),avail-(separate?dp(100):dp(50)));
         int ph;
         if (wide) ph = Math.min(Math.round(avail * 0.8f), Math.round((dm.widthPixels - 2 * side - dp(28)) * 0.48f / aspect));
         else ph = Math.min(Math.round(avail * 0.4f), Math.round((dm.widthPixels - 2 * side) / aspect));
@@ -345,6 +352,17 @@ abstract class SettingsPart extends LibraryPart {
         };
         updHint.run();
         pv.addView(hint);
+        if(Store.foldable(this)){
+            LinearLayout split=new LinearLayout(this);
+            split.setGravity(Gravity.CENTER_VERTICAL);
+            TextView desc=Glass.text(this,L.t("Разные эффекты на экранах"),13,Glass.TEXT_2,false);
+            desc.setPadding(0,0,dp(8),0);
+            split.addView(desc);
+            Glass.Toggle toggle=new Glass.Toggle(this,separate);
+            toggle.setListener(on->{FxPrefs.setSplit(prefs,on);effectFocus=null;pv.post(this::build);});
+            split.addView(toggle);
+            pv.addView(split,0);
+        }
         if (separate) {
             LinearLayout pick=new LinearLayout(this);
             pick.setGravity(Gravity.CENTER);
@@ -852,38 +870,7 @@ abstract class SettingsPart extends LibraryPart {
 
     // ----- подстраница «Система» -----
 
-    void buildSystemPage(LinearLayout col) {
-        col.addView(caps(L.t("СИСТЕМА")),lp(16));
-        // Кнопка в шторке
-        LinearLayout tile = Glass.card(this);
-        tile.addView(Glass.text(this, L.t("Кнопка в шторке"), 16, Glass.WHITE, false));
-        TextView td = Glass.text(this, L.t("Тап — следующие обои из «Моих обоев», по кругу. Долгое нажатие — открыть приложение."),
-                13, Glass.TEXT_2, false);
-        td.setLineSpacing(0, 1.2f);
-        td.setPadding(0, dp(6), 0, 0);
-        tile.addView(td);
-        TextView add = Glass.pill(this, L.t("Добавить в шторку"), true);
-        add.setOnClickListener(v -> addTile());
-        tile.addView(add, lp(14));
-        col.addView(tile, lp(20));
-
-        if(Store.foldable(this))col.addView(featureCard(L.t("Разные эффекты на экранах"),
-                L.t("Выберите внешний или внутренний экран в разделе «Эффекты». ")
-                        + L.t("Например, искры только на внутреннем."),
-                FxPrefs.SPLIT, false, on -> FxPrefs.setSplit(prefs, on), null), lp(16));
-
-        // Место на телефоне
-        LinearLayout store = Glass.card(this);
-        store.addView(Glass.text(this, L.t("Память и загрузки"), 16, Glass.WHITE, false));
-        store.addView(storageLine(), lp(10));
-        col.addView(store, lp(16));
-
-        col.addView(featureCard(L.t("Цвета системы под обои"),
-                L.t("Шторка, переключатели, клавиатура и тематические иконки One UI окрашиваются в тон обоям. ")
-                        + L.t("Палитру выберите в «Обои и стиль» → «Цветовая палитра»."),
-                Store.SYS_COLORS, true, null, null), lp(12));
-
-        col.addView(caps(L.t("СМЕНА ОБОЕВ")),lp(18));
+    void buildRotationPage(LinearLayout col){
         LinearLayout rot = new LinearLayout(this);
         TextView summary=Glass.text(this,"",13,Glass.TEXT_2,false);
         Runnable paint=()->{
@@ -930,6 +917,32 @@ abstract class SettingsPart extends LibraryPart {
         col.addView(featureCard(L.t("Смена обоев по расписанию"),
                 L.t("Обои меняются по очереди из выбранного списка."),
                 Store.SYS_ROTATE, on -> { if (on) prefs.edit().putLong(Store.KEY_ROTATED_AT, System.currentTimeMillis()).apply();paint.run(); }, rot), lp(12));
+
+    }
+    void buildStoragePage(LinearLayout col){
+        LinearLayout card=Glass.card(this);
+        card.addView(storageLine());col.addView(card,lp(16));
+    }
+    void buildSystemPage(LinearLayout col) {
+        // Кнопка в шторке
+        LinearLayout tile = Glass.card(this);
+        tile.addView(Glass.text(this, L.t("Кнопка в шторке"), 16, Glass.WHITE, false));
+        TextView td = Glass.text(this, L.t("Тап — следующие обои из «Моих обоев», по кругу. Долгое нажатие — открыть приложение."),
+                13, Glass.TEXT_2, false);
+        td.setLineSpacing(0, 1.2f);
+        td.setPadding(0, dp(6), 0, 0);
+        tile.addView(td);
+        TextView add = Glass.pill(this, L.t("Добавить в шторку"), true);
+        add.setOnClickListener(v -> addTile());
+        tile.addView(add, lp(14));
+        col.addView(tile, lp(20));
+
+        col.addView(featureCard(L.t("Скрыть подборку дня"),L.t("В разделе «Мои обои»"),"sys_hide_daily",false,null,null),lp(12));
+
+        col.addView(featureCard(L.t("Цвета системы под обои"),
+                L.t("Шторка, переключатели, клавиатура и тематические иконки One UI окрашиваются в тон обоям. ")
+                        + L.t("Палитру выберите в «Обои и стиль» → «Цветовая палитра»."),
+                Store.SYS_COLORS, true, null, null), lp(12));
 
         col.addView(featureCard(L.t("Экономия заряда"),
                 L.t("В режиме энергосбережения или когда заряда меньше 20% обои не проигрывают анимацию и искры — сразу показывают финальный кадр."),

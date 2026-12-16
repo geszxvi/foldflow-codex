@@ -98,6 +98,7 @@ final class CatalogPane extends FrameLayout {
         java.util.List<Integer> il = new java.util.ArrayList<>();
         nl.add("Fold Flow"); il.add(8);
         if (dev) { nl.add("Wallhaven"); il.add(1); }
+        nl.add("Pixabay"); il.add(2);
         nl.add(L.t("Интернет")); il.add(7);
         nl.add(L.t("ИИ")); il.add(3);
         String[] names = nl.toArray(new String[0]);
@@ -111,7 +112,7 @@ final class CatalogPane extends FrameLayout {
             TextView t = Glass.text(a, names[i], 13, Glass.TEXT_2, false);
             t.setGravity(Gravity.CENTER);
             t.setSingleLine(true);
-            t.setPadding(Glass.dp(a, 14), Glass.dp(a, 11), Glass.dp(a, 14), Glass.dp(a, 11));
+            t.setPadding(Glass.dp(a, 10), Glass.dp(a, 11), Glass.dp(a, 10), Glass.dp(a, 11));
             t.setOnClickListener(v -> {
                 selectTab(ids[idx]);
             });
@@ -160,8 +161,7 @@ final class CatalogPane extends FrameLayout {
         // после складывания/раскрытия экран пересоздаётся — возвращаемся в ту же вкладку, а не в первую
         int first = ids[0];
         for (int id : ids) if (id == lastSource) first = id;
-        if(lastSource==2)first=2;
-        if (first != ids[0]) highlightTab(first==2?7:first);
+        if (first != ids[0]) highlightTab(first);
         showSource(first);
     }
 
@@ -249,7 +249,7 @@ final class CatalogPane extends FrameLayout {
         if (tabViews == null || id == source) return;
         if (source < 1 || body == null || getWidth() == 0) { highlightTab(id); showSource(id); return; }
         int from = 0, to = 0;
-        for (int j = 0; j < tabIds.length; j++) { if (tabIds[j] == (source==2?7:source)) from = j; if (tabIds[j] == id) to = j; }
+        for (int j = 0; j < tabIds.length; j++) { if (tabIds[j] == source) from = j; if (tabIds[j] == id) to = j; }
         turnPage(id, to > from ? 1 : -1);                 // нажатие на вкладку — тоже как перелистывание
     }
 
@@ -383,7 +383,7 @@ final class CatalogPane extends FrameLayout {
     private int neighbour(int dir) {
         if (tabIds == null) return -1;
         int pos = 0;
-        for (int j = 0; j < tabIds.length; j++) if (tabIds[j] == (source==2?7:source)) pos = j;
+        for (int j = 0; j < tabIds.length; j++) if (tabIds[j] == source) pos = j;
         int to = pos + dir;
         return to < 0 || to >= tabIds.length ? -1 : tabIds[to];
     }
@@ -444,7 +444,6 @@ final class CatalogPane extends FrameLayout {
     private android.widget.HorizontalScrollView tabStrip;
 
     private void highlightTab(int id) {
-        if(id==2)id=7;
         for (int j = 0; j < tabViews.length; j++) {
             tabViews[j].setTextColor(tabIds[j] == id ? Glass.WHITE : Glass.TEXT_2);
             tabViews[j].setBackground(tabIds[j] == id ? Glass.chrome(a, Glass.dp(a, 20), true) : null);
@@ -494,9 +493,14 @@ final class CatalogPane extends FrameLayout {
         });
     }
     void savePosition(){rememberPosition();}
-    boolean backToWeb(){
-        if(source!=2)return false;
-        showSource(7);return true;
+    private void paintFilters(int count){
+        for(Glass.RingBorder ring:new Glass.RingBorder[]{filterRing,floatRing})if(ring!=null){
+            ring.setAlpha(count>0?1f:0f);
+            if(ring.getParent() instanceof View v){
+                v.setSelected(count>0);
+                v.setContentDescription(L.t("Фильтры")+(count>0?" · "+count:""));
+            }
+        }
     }
     private void showCollection(){
         LibraryPart owner=(LibraryPart)a;
@@ -526,8 +530,9 @@ final class CatalogPane extends FrameLayout {
                 java.util.Collections.rotate(suggested,java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR));
                 showcaseGroup(wrap,L.t("Рекомендуемое"),suggested.subList(0,Math.min(3,suggested.size())),owner);
             }
-            wrap.addView(owner.dailyCard(),lp(18));
-            showcaseGroup(wrap,L.t("Вся коллекция")+" · "+list.size(),list,owner);
+            TextView all=Glass.pill(a,L.t("Вся коллекция")+"  ·  "+list.size()+"    ›",false);
+            all.setOnClickListener(v->owner.openSub("catalog_all"));
+            wrap.addView(all,lp(20));
             restorePosition();
         };
         List<Collection.Pair> initial=Collection.cached(a);
@@ -556,7 +561,9 @@ final class CatalogPane extends FrameLayout {
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(card,-2);
                 lp.rightMargin=gap;row.addView(v,lp);
             }
-            strip.addView(row);wrap.addView(strip,lp(12));return;
+            strip.addView(row);wrap.addView(strip,lp(12));
+            hScrolls.removeIf(v->v!=tabStrip && v.getParent()!=wrap);
+            hScrolls.add(strip);return;
         }
         int w=(width-gap*(n-1))/n;
         int h=single?Math.round(w*1.78f):Math.round(w*700f/948f)+Glass.dp(a,6);
@@ -592,13 +599,9 @@ final class CatalogPane extends FrameLayout {
         overlaysShown = true;
         setOverlays(false);
         searchRow = null;
-        badge2 = null;
+        filterRing=floatRing=null;
+        hScrolls.removeIf(v->v!=tabStrip);
         if(k==8){showCollection();return;}
-        if(k==2 || k==7){
-            TextView web=Glass.pill(a,k==7?"Pixabay  ›":L.t("‹  Поиск в интернете"),false);
-            web.setOnClickListener(v->showSource(k==7?2:7));
-            body.addView(web,lp(12));
-        }
         if (k == 3) { showAi(); return; }
         if (k == 7) { showWeb(); return; }
         if (k == 2 && Store.prefs(a).getString("pixabay_key", "").isEmpty()) { askPixabayKey(); return; }
@@ -622,13 +625,8 @@ final class CatalogPane extends FrameLayout {
         row.addView(q, new LinearLayout.LayoutParams(0, -2, 1f));
         View go = Glass.circle(a, R.drawable.ic_search, 44);
         FrameLayout filt = Glass.circle(a, R.drawable.ic_sliders, 44);
-        badge = Glass.text(a, "", 10, 0xFF000000, true);
-        badge.setGravity(Gravity.CENTER);
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        bg.setColor(0xF2FFFFFF);
-        badge.setBackground(bg);
-        filt.addView(badge, new FrameLayout.LayoutParams(Glass.dp(a, 17), Glass.dp(a, 17), Gravity.TOP | Gravity.END));
+        filterRing=new Glass.RingBorder(a,Glass.dp(a,22));
+        filt.addView(filterRing,new FrameLayout.LayoutParams(-1,-1));
         row.addView(filt);
         row.addView(go);                                   // поиск — в самом поле, справа
         if (k >= 4) filt.setVisibility(View.GONE);       // у музея, NASA и открытых фото — только поиск
@@ -653,10 +651,8 @@ final class CatalogPane extends FrameLayout {
         floatBar.addView(fgo);
         FrameLayout ffilt = Glass.circle(a, R.drawable.ic_sliders, 42);
         ((LinearLayout.LayoutParams) ffilt.getLayoutParams()).leftMargin = Glass.dp(a, 6);
-        badge2 = Glass.text(a, "", 10, 0xFF000000, true);
-        badge2.setGravity(Gravity.CENTER);
-        badge2.setBackground(badge.getBackground().getConstantState().newDrawable());
-        ffilt.addView(badge2, new FrameLayout.LayoutParams(Glass.dp(a, 16), Glass.dp(a, 16), Gravity.TOP | Gravity.END));
+        floatRing=new Glass.RingBorder(a,Glass.dp(a,21));
+        ffilt.addView(floatRing,new FrameLayout.LayoutParams(-1,-1));
         floatBar.addView(ffilt);
         if (k >= 4) ffilt.setVisibility(View.GONE);
         FrameLayout.LayoutParams fl = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
@@ -731,7 +727,7 @@ final class CatalogPane extends FrameLayout {
             page=savedFeed.page;more=savedFeed.more;loading=false;shown=0;curRow=null;inRow=0;
             Filters.Set_ active=filters();
             summary.setText((source==1?"Wallhaven":"Pixabay")+" · "+active.summary());
-            badge.setText(String.valueOf(active.active()));badge.setVisibility(active.active()>0?View.VISIBLE:View.GONE);
+            paintFilters(active.active());
             append(new ArrayList<>(savedFeed.hits));
             restorePosition();
         }
@@ -751,7 +747,8 @@ final class CatalogPane extends FrameLayout {
     private int page, gen;
     private boolean loading, more;
     private LinearLayout results, footer, curRow;
-    private TextView summary, badge, badge2;
+    private TextView summary;
+    private Glass.RingBorder filterRing,floatRing;
     private int inRow, shown;
     private int lastCheckY = Integer.MIN_VALUE;
 
@@ -790,9 +787,7 @@ final class CatalogPane extends FrameLayout {
         results.removeAllViews();
         Filters.Set_ f = filters();
         int n = f.active();
-        badge.setText(String.valueOf(n));
-        badge.setVisibility(n > 0 ? View.VISIBLE : View.GONE);
-        if (badge2 != null) { badge2.setText(String.valueOf(n)); badge2.setVisibility(n > 0 ? View.VISIBLE : View.GONE); }
+        paintFilters(n);
         String credit = source == 1 ? L.t("Wallhaven · только безопасный контент")
                 : source == 4 ? L.t("Art Institute of Chicago · картины в общественном достоянии")
                 : source == 5 ? L.t("NASA · снимки космоса и Земли")

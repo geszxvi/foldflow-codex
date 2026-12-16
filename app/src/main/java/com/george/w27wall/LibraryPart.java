@@ -43,8 +43,8 @@ abstract class LibraryPart extends DiscoverPart {
             case "pairs": return it.kept && it.pair();
             case "video": return it.kept && video;
             case "image": return it.kept && a != null && !video;
-            case "fav": return it.fav;
-            case "ai": return "ai".equals(it.tag);
+            case "fav": return it.kept && it.fav;
+            case "ai": return it.kept && "ai".equals(it.tag);
             case "surprise": return "surprise".equals(it.tag);
             default: return it.kept;
         }
@@ -56,10 +56,7 @@ abstract class LibraryPart extends DiscoverPart {
         List<Lib.Item> items = Lib.all(this);
         int kept = 0;
         for (Lib.Item x : items) if (x.kept) kept++;
-        TextView sub = Glass.text(this, kept == 0 ? "" : kept + " " + plural(kept), 14, Glass.TEXT_2, false);
-        sub.setPadding(0, dp(2), 0, 0);
-        col.addView(sub);
-        // Одна строка управления: фильтры слева, поиск и сортировка справа
+        // Search, sort and filters belong to this list only.
         if(!Store.foldable(this)&&"pairs".equals(prefs.getString("lib_filter","all")))prefs.edit().putString("lib_filter","all").apply();
         String f = prefs.getString("lib_filter", "all"), so = prefs.getString("lib_sort", "new");
         LinearLayout bar = new LinearLayout(this);
@@ -106,29 +103,40 @@ abstract class LibraryPart extends DiscoverPart {
                 im.showSoftInput(q, 0);
             }
         });
-        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
-        hs.setHorizontalScrollBarEnabled(false);
-        LinearLayout chips = new LinearLayout(this);
-        int total = 0;
-        for (Lib.Item x : items) if (matches(x, "all")) total++;
-        for (int i = 0; i < LIB_F_V.length; i++) {
-            String v = LIB_F_V[i];
-            if ("pairs".equals(v) && !Store.foldable(this)) continue;
-            int n = 0;
-            for (Lib.Item x : items) if (matches(x, v)) n++;
-            // фильтр, где нечего выбирать (пусто или то же, что «Все»), не показываем
-            if (!v.equals("all") && !v.equals(f) && (n == 0 || n == total)) continue;
-            TextView ch = Filters.chip(this, LIB_F_L[i]);
-            Filters.setOn(this, ch, v.equals(f));
-            ch.setTag(v);
-            ch.setOnClickListener(x -> setLibFilter("lib_filter", v));
-            LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-2, -2);
-            if (chips.getChildCount() > 0) cl.leftMargin = dp(8);
-            chips.addView(ch, cl);
-        }
-        hs.addView(chips);
-        if (chips.getChildCount() <= 1) hs.setVisibility(View.INVISIBLE);   // только «Все» — фильтры не нужны
-        bar.addView(hs, new LinearLayout.LayoutParams(0, -2, 1f));
+        boolean folder=sub!=null&&sub.startsWith("folder:");
+        TextView count=Glass.text(this,folder?L.t("Папка"):kept+" "+plural(kept),14,Glass.TEXT_2,false);
+        count.setSingleLine(true);count.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        bar.addView(count,new LinearLayout.LayoutParams(0,-2,1f));
+        FrameLayout filter=Glass.circle(this,R.drawable.ic_sliders,42);
+        Glass.RingBorder ring=new Glass.RingBorder(this,dp(21));
+        filter.addView(ring,new FrameLayout.LayoutParams(-1,-1));
+        ring.setAlpha(!"all".equals(f)||folder?1f:0f);
+        filter.setContentDescription(L.t("Фильтры"));
+        filter.setOnClickListener(v->{
+            List<String> keys=new java.util.ArrayList<>(),labels=new java.util.ArrayList<>();
+            for(int i=0;i<LIB_F_V.length;i++){
+                String key=LIB_F_V[i];
+                if("pairs".equals(key)&&!Store.foldable(this))continue;
+                int n=0;for(Lib.Item it:items)if(matches(it,key))n++;
+                if(n==0&&!"all".equals(key)&&!key.equals(f))continue;
+                keys.add(key);labels.add((!folder&&key.equals(f)?"✓  ":"")+LIB_F_L[i]+"  ·  "+n);
+            }
+            if(!folders().isEmpty()){keys.add("folders");labels.add(L.t("Папки")+"  ›");}
+            labels.add(L.t("Отмена"));
+            Glass.sheet(this,L.t("Фильтры"),null,labels.toArray(new String[0]),i->{
+                if(i>=keys.size())return;
+                String choice=keys.get(i);
+                if("folders".equals(choice)){
+                    String[] names=folders().toArray(new String[0]);
+                    new android.app.AlertDialog.Builder(this).setTitle(L.t("Папки")).setItems(names,(d,j)->openLibraryList("folder:"+names[j])).show();
+                }else{
+                    prefs.edit().putString("lib_filter",choice).apply();
+                    sub=choice;
+                    build();
+                }
+            });
+        });
+        bar.addView(filter);
         LinearLayout.LayoutParams fl = (LinearLayout.LayoutParams) find.getLayoutParams();
         fl.leftMargin = dp(10);
         bar.addView(find);
@@ -152,7 +160,6 @@ abstract class LibraryPart extends DiscoverPart {
             gl.topMargin = dp(2);
             main.addView(gs, gl);
         } else main.addView(grid);
-        libChips = chips;
         libGrid = grid;
         libInner = inner;
         fillGrid(items, f, so);
@@ -161,42 +168,21 @@ abstract class LibraryPart extends DiscoverPart {
 
     // ---------- «Мои обои»: главная — карточки-секции, как в настройках обоев Samsung ----------
 
-    /** Главная «Моих обоев»: подборка дня, мои обои с быстрыми кнопками, рекомендуемое, создание с ИИ. */
     void buildLibraryHome(LinearLayout col, boolean inner) {
-        libGrid = null;
-        boolean any=false;
-        for (Lib.Item x:Lib.all(this)) if(x.kept){any=true; break;}
-        if (any) col.addView(mineSection(inner),lp(16));
+        libGrid=null;
+        if(!prefs.getBoolean("sys_hide_daily",false))col.addView(dailyCard(),lp(16));
+        boolean any=false,fav=false,ai=false;
+        for(Lib.Item x:Lib.all(this))if(x.kept){
+            any=true;fav|=x.fav;ai|="ai".equals(x.tag);
+        }
+        if(any)col.addView(mineSection(inner,"all",L.t("Библиотека")),lp(16));
         else {
             TextView get=Glass.pill(this,L.t("Выбрать из Fold Flow"),true);
-            get.setOnClickListener(v->openShowcase());
-            col.addView(get,lp(16));
+            get.setOnClickListener(v->openShowcase());col.addView(get,lp(16));
         }
-        TextView add=Glass.pill(this,L.t("Добавить своё"),false);
-        add.setOnClickListener(v->showAddSheet());
-        col.addView(add,lp(10));
-        if (any) {
-            android.widget.HorizontalScrollView hs=new android.widget.HorizontalScrollView(this);
-            hs.setHorizontalScrollBarEnabled(false);
-            LinearLayout strip=new LinearLayout(this);
-            for (String id:new String[]{"all","recent","fav","video","ai"}) {
-                TextView chip=Filters.chip(this,libListTitle(id));
-                chip.setOnClickListener(v->openLibraryList(id));
-                LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,-2);
-                cp.rightMargin=dp(8);strip.addView(chip,cp);
-            }
-            for(String folder:folders()){
-                TextView chip=Filters.chip(this,"▱  "+folder);
-                chip.setOnClickListener(v->{ openLibraryList("folder:"+folder); });
-                strip.addView(chip);
-            }
-            hs.addView(strip);
-            col.addView(hs,lp(12));
-        }
-        if (prefs.getBoolean(Store.SYS_ROTATE, false)) col.addView(rotateCard(), lp(14));
-        col.addView(collectionSection(inner),lp(16));
-        col.addView(gallerySection(), lp(14));
-        col.addView(aiSection(inner), lp(14));
+        if(fav)col.addView(mineSection(inner,"fav",L.t("Избранное")),lp(16));
+        col.addView(gallerySection(),lp(16));
+        if(ai)col.addView(mineSection(inner,"ai",L.t("Созданные с ИИ")),lp(16));
     }
 
     void openShowcase(){
@@ -275,15 +261,17 @@ abstract class LibraryPart extends DiscoverPart {
             case "fav": return L.t("Избранное");
             case "video": return L.t("Видео");
             case "ai": return L.t("Созданные с ИИ");
-            case "collection": return L.t("Коллекция Fold Flow 2");
+            case "pairs": return L.t("Пары");
+            case "image": return L.t("Картинки");
+            case "surprise": return L.t("Находки");
             default: return L.t("Все обои");
         }
     }
 
-    View mineSection(boolean inner) {
+    View mineSection(boolean inner,String filter,String title) {
         List<Lib.Item> items = Lib.all(this);
         List<Lib.Item> mine = new java.util.ArrayList<>();
-        for (Lib.Item x : items) if (matches(x, "all")) mine.add(x);
+        for (Lib.Item x : items) if (matches(x, filter)) mine.add(x);
         String curC = prefs.getString(Store.activeKey(Store.COVER), null), curI = prefs.getString(Store.activeKey(Store.INNER), null);
         List<String> used=Store.history(this);
         mine.sort((a, b) -> {
@@ -293,7 +281,7 @@ abstract class LibraryPart extends DiscoverPart {
             if(x!=y)return Integer.compare(x<0?Integer.MAX_VALUE:x,y<0?Integer.MAX_VALUE:y);
             return Long.compare(b.created, a.created);
         });
-        LinearLayout c = section(L.t("Мои обои"), mine.isEmpty() ? null : String.valueOf(mine.size()), () -> openLibraryList("all"));
+        LinearLayout c = section(title, String.valueOf(mine.size()), () -> openLibraryList(filter));
         int perRow = inner ? 4 : 2;                       // на внешнем — две плитки пошире
         float ac = Store.aspect(this, Store.COVER), ai = Store.aspect(this, Store.INNER);
         int tileW = (sectionInnerW() - dp(10) * (perRow - 1)) / perRow;
@@ -306,12 +294,11 @@ abstract class LibraryPart extends DiscoverPart {
                 v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
                 selecting = true;
                 selected.add(it.id);
-                openLibraryList("all");
+                openLibraryList(filter);
                 return true;
             });
             cells.add(t);
         }
-        if (cells.size() < perRow) cells.add(addWallpaperTile());
         c.addView(cellRow(cells, perRow), lp(10));
 
         return c;
@@ -322,44 +309,6 @@ abstract class LibraryPart extends DiscoverPart {
 
     View gallerySection() {
         LinearLayout c = section(L.t("Галерея"), null, this::pickFromGallery);
-        // Кнопки — значки как в панели инструментов (серебряные, без сфер и без капсулы), под фотографиями
-        LinearLayout acts = new LinearLayout(this);
-        acts.setGravity(Gravity.CENTER_VERTICAL);
-        int[] ic = {R.drawable.ic_clock, R.drawable.ic_heart, R.drawable.ic_play, R.drawable.ic_download};
-        String[] lb = {L.t("Недавние"), L.t("Избранное"), L.t("Видео"), L.t("Загрузить")};
-        Runnable[] go = {() -> openLibraryList("recent"), () -> openLibraryList("fav"), () -> openLibraryList("video"), this::pickFromGallery};
-        for (int i = 0; i < 4; i++) {
-            LinearLayout b = new LinearLayout(this);
-            b.setOrientation(LinearLayout.VERTICAL);
-            b.setGravity(Gravity.CENTER_HORIZONTAL);
-            b.setPadding(0, dp(6), 0, dp(6));
-            android.widget.ImageView iv = Glass.icon(this, ic[i], 24);
-            iv.setAlpha(0.85f);
-            b.addView(iv, new LinearLayout.LayoutParams(dp(24), dp(24)));
-            TextView t = Glass.text(this, lb[i], 11, Glass.TEXT_2, false);
-            t.setSingleLine(true);
-            t.setGravity(Gravity.CENTER);
-            t.setPadding(0, dp(6), 0, 0);
-            b.addView(t, new LinearLayout.LayoutParams(-2, -2));
-            b.setClickable(true);
-            b.setContentDescription(lb[i]);
-            // нажатие — значок вдавливается и вспыхивает, как в панели инструментов
-            b.setOnTouchListener((v, ev) -> {
-                int am = ev.getActionMasked();
-                if (am == android.view.MotionEvent.ACTION_DOWN) {
-                    iv.animate().scaleX(0.82f).scaleY(0.82f).alpha(1f).setDuration(100).start();
-                    v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
-                } else if (am == android.view.MotionEvent.ACTION_UP || am == android.view.MotionEvent.ACTION_CANCEL) {
-                    iv.animate().scaleX(1f).scaleY(1f).alpha(0.85f).setDuration(280)
-                            .setInterpolator(new android.view.animation.OvershootInterpolator(2.4f)).start();
-                }
-                return false;
-            });
-            Runnable r = go[i];
-            b.setOnClickListener(v -> r.run());
-            acts.addView(b, new LinearLayout.LayoutParams(0, -2, 1f));
-        }
-
         // Веер последних фото с телефона — как «Рекомендуемые изображения» у Samsung
         FrameLayout fanBox = new FrameLayout(this);
         fanBox.setClipChildren(false);
@@ -401,7 +350,7 @@ abstract class LibraryPart extends DiscoverPart {
             ask.addView(btn, bl);
             fanBox.addView(ask, new FrameLayout.LayoutParams(-1, -1));
             cap.setVisibility(View.GONE);
-            c.addView(acts, lp(14));
+
             return c;
         }
         GalleryFan fan = new GalleryFan(this);
@@ -475,7 +424,7 @@ abstract class LibraryPart extends DiscoverPart {
                 cap.setText((Store.foldable(this)?L.t("Ваши фото · нажмите — предпросмотр, удерживайте — пара"):L.t("Ваши фото")));
             });
         });
-        c.addView(acts, lp(14));
+
         return c;
     }
 
@@ -547,62 +496,6 @@ abstract class LibraryPart extends DiscoverPart {
      * «Коллекция Fold Flow 2»: наши пары-анимации — начало на внешнем, продолжение на внутреннем.
      * Превью — пара кадров рядом, как у «Моих обоев». Нажатие — скачать и сразу окно «Применить».
      */
-    View collectionSection(boolean inner) {
-        java.util.List<Collection.Pair>[] all = new java.util.List[]{Collection.cached(this)};
-        LinearLayout c = section(L.t("Коллекция Fold Flow 2"), null, () -> openSub("collection"));
-        boolean single = !Store.foldable(this);
-        TextView sub = Glass.text(this, single ? L.t("Анимации: включаете экран — сцена разворачивается")
-                : L.t("Анимации-пары: раскройте телефон — сцена продолжится"), 12, Glass.TEXT_3, false);
-        sub.setPadding(0, dp(2), 0, 0);
-        c.addView(sub);
-        LinearLayout holder = new LinearLayout(this);
-        holder.setOrientation(LinearLayout.VERTICAL);
-        int W = sectionInnerW();
-        // на главной — только три пары; остальные — по стрелке
-        // обычный телефон: вертикальные плитки, как сам экран; Fold — оба экрана рядом
-        int tileW = inner ? (W - dp(10) * 2) / 3 : Math.round(W * (single ? 0.4f : 0.8f));
-        int tileH = single ? Math.round(tileW * 16f / 9f) : Math.round(tileW * 700f / 948f) + dp(6);
-        holder.setMinimumHeight(tileH);
-        c.addView(holder, lp(12));
-        java.util.function.Consumer<java.util.List<Collection.Pair>> show = list -> {
-            holder.removeAllViews();
-            if (list == null || list.isEmpty()) {
-                TextView e = Glass.text(this, Net.online(this) ? L.t("Не удалось загрузить") : Net.offlineText(), 13, Glass.TEXT_3, false);
-                e.setPadding(dp(4), dp(10), 0, dp(10));
-                holder.addView(e);
-                return;
-            }
-            all[0] = list;
-            List<Collection.Pair> newest=new java.util.ArrayList<>(list);
-            newest.sort(java.util.Comparator.comparingInt(x->x.order));
-            List<View> cells = new java.util.ArrayList<>();
-            for (int i = 0; i < Math.min(3, list.size()); i++) cells.add(collectionCell(newest.get(i), tileH));
-            if (inner) {
-                holder.addView(cellRow(cells, 3), new LinearLayout.LayoutParams(-1, -2));
-            } else {
-                android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
-                hs.setHorizontalScrollBarEnabled(false);
-                LinearLayout strip = new LinearLayout(this);
-                for (int i = 0; i < cells.size(); i++) {
-                    LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(tileW, -2);
-                    if (i > 0) l.leftMargin = dp(10);
-                    strip.addView(cells.get(i), l);
-                }
-                hs.addView(strip);
-                holder.addView(hs, new LinearLayout.LayoutParams(-1, -2));
-            }
-        };
-        java.util.List<Collection.Pair> have = all[0];
-        if (!have.isEmpty()) show.accept(have);
-        Bg.run(() -> {
-            java.util.List<Collection.Pair> fresh = Collection.load(this);
-            if (fresh.isEmpty() && !have.isEmpty()) return;
-            runOnUiThread(() -> { if (!isFinishing()) show.accept(fresh); });
-        });
-        return c;
-    }
-
-    /** Плитка пары: превью (оба экрана рядом) и название. */
     View collectionCell(Collection.Pair p, int tileH) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
@@ -612,16 +505,11 @@ abstract class LibraryPart extends DiscoverPart {
         t.setTag("work:"+p.id);
         boolean phone=Collection.portrait(this,p);
         long bytes=phone?p.phoneBytes:p.coverBytes+p.innerBytes;
-        String clip=phone?p.phoneTeaser:p.teaser;
-        if(clip!=null) {
-            View play=Glass.circle(this,R.drawable.ic_play,40);
+        if(!phone)((android.widget.ImageView)t.getChildAt(0)).setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        if(p.scene.isEmpty()){
+            View play=Glass.circleOnPhoto(this,R.drawable.ic_play,40);
             play.setContentDescription(L.t("Предпросмотр")+" · "+p.name);
-            play.setOnClickListener(v->{
-                forgetTransfer();
-                Intent x=new Intent(this,PreviewActivity.class);
-                x.putExtra("name",p.name).putExtra("teaser",true).putExtra("cover_url",clip);
-                startActivity(x);
-            });
+            play.setOnClickListener(v->previewPair(p));
             FrameLayout.LayoutParams pp=new FrameLayout.LayoutParams(dp(40),dp(40),Gravity.START|Gravity.BOTTOM);
             pp.bottomMargin=pp.leftMargin=dp(6);
             t.addView(play,pp);
@@ -659,51 +547,6 @@ abstract class LibraryPart extends DiscoverPart {
     }
 
     /** Вся коллекция — вложенная страница «Моих обоев»: выезжает справа, как «Все обои». */
-    void buildCollectionPage(LinearLayout col, boolean in) {
-        boolean single = !Store.foldable(this);
-        TextView sub = Glass.text(this, single ? L.t("Анимации: включаете экран — сцена разворачивается")
-                : L.t("Анимации-пары: раскройте телефон — сцена продолжится"), 13, Glass.TEXT_3, false);
-        sub.setPadding(dp(4), dp(2), 0, dp(16));
-        col.addView(sub);
-        LinearLayout grid = new LinearLayout(this);
-        grid.setOrientation(LinearLayout.VERTICAL);
-        col.addView(grid);
-        int W = getResources().getDisplayMetrics().widthPixels - col.getPaddingLeft() - col.getPaddingRight();
-        int per = in ? 3 : single ? 2 : 1;
-        int tileW = (W - dp(10) * (per - 1)) / per;
-        int tileH = single ? Math.round(tileW * 16f / 9f) : Math.round(tileW * 700f / 948f) + dp(6);
-        java.util.function.Consumer<java.util.List<Collection.Pair>> fill = list -> {
-            grid.removeAllViews();
-            for (int i = 0; i < list.size(); i += per) {
-                List<View> row = new java.util.ArrayList<>();
-                for (int k = i; k < Math.min(list.size(), i + per); k++) row.add(collectionCell(list.get(k), tileH));
-                grid.addView(cellRow(row, per), i == 0 ? new LinearLayout.LayoutParams(-1, -2) : lp(16));
-            }
-        };
-        java.util.List<Collection.Pair> have = Collection.cached(this);
-        if (!have.isEmpty()) fill.accept(have);
-        TextView retry=Glass.pill(this,L.t("Загружаем…"),false);
-        if(!have.isEmpty()) retry.setVisibility(View.GONE);
-        col.addView(retry,lp(8));
-        Runnable load=()->{
-            retry.setEnabled(false);
-            Bg.run(()->{
-                java.util.List<Collection.Pair> fresh=Collection.load(this);
-                runOnUiThread(()->{
-                    if(isDestroyed()||isFinishing())return;
-                    if(!fresh.isEmpty()){
-                        if(fresh!=have)fill.accept(fresh);
-                        retry.setVisibility(View.GONE);
-                    }else if(have.isEmpty()){
-                        retry.setEnabled(true);
-                        retry.setText(L.t("Не удалось загрузить")+" · "+L.t("Повторить"));
-                    }
-                });
-            });
-        };
-        retry.setOnClickListener(v->load.run());load.run();
-    }
-
     private final java.util.Map<View,Runnable> cardInfo=new java.util.IdentityHashMap<>();
     private static final java.util.Set<String> failedDownloads=new java.util.HashSet<>();
     private List<Lib.Item> statusSnapshot;
@@ -722,6 +565,124 @@ abstract class LibraryPart extends DiscoverPart {
         Intent x=new Intent(this,ApplyActivity.class);
         x.putExtra("item",item.id).putExtra("fresh",item.ready);
         startActivityForResult(x,REQ_APPLY_ITEM);
+    }
+    static final int REQ_PREVIEW_PAIR=87;
+    void previewPair(Collection.Pair p){
+        forgetTransfer();
+        boolean phone=Collection.portrait(this,p);
+        long bytes=phone?p.phoneBytes:p.coverBytes+p.innerBytes;
+        String origin=Collection.origin(this,p);
+        for(Lib.Item it:Lib.all(this))if(origin.equals(it.origin)&&(it.kept||it.ready)){
+            Intent local=Lib.preview(this,it).putExtra("sequence",!phone).putExtra("pair_id",p.id)
+                    .putExtra("action_label",L.t("Применить"));
+            startActivityForResult(local,REQ_PREVIEW_PAIR);return;
+        }
+        String first=phone?p.phoneTeaser:p.coverPreview;
+        if(first==null||(!phone&&p.innerPreview==null)){
+            if(!Net.online(this)){Toast.makeText(this,Net.offlineText(),Toast.LENGTH_SHORT).show();return;}
+            Bg.run(()->{
+                Collection.cacheAt=0;
+                List<Collection.Pair> list=Collection.load(this);
+                runOnUiThread(()->{
+                    if(isDestroyed()||isFinishing()||!uiResumed)return;
+                    for(Collection.Pair x:list)if(x.id.equals(p.id)&&(phone?x.phoneTeaser!=null:x.coverPreview!=null&&x.innerPreview!=null)){
+                        previewPair(x);return;
+                    }
+                    Toast.makeText(this,L.t("Не удалось загрузить видео"),Toast.LENGTH_SHORT).show();
+                });
+            });
+            return;
+        }
+        Intent x=new Intent(this,PreviewActivity.class);
+        x.putExtra("name",p.name).putExtra("pair_id",p.id).putExtra("sequence",!phone)
+                .putExtra("cover_url",first).putExtra("inner_url",phone?null:p.innerPreview)
+                .putExtra("action_label",L.t("Скачать")+(bytes>0?" · "+mb(bytes):""));
+        startActivityForResult(x,REQ_PREVIEW_PAIR);
+    }
+
+    private android.widget.GridView allGrid;
+    String allAnchor="",allQuery="";
+    boolean sortByName;
+    void rememberGrid(){
+        if(allGrid==null||!allGrid.isAttachedToWindow())return;
+        Object p=allGrid.getItemAtPosition(allGrid.getFirstVisiblePosition());
+        if(p instanceof Collection.Pair pair)allAnchor=pair.id;
+    }
+
+    View collectionPage(){
+        rememberGrid();
+        LinearLayout outer=new LinearLayout(this);
+        outer.setPadding(0,insetTop,0,insetBottom);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        int width=getResources().getDisplayMetrics().widthPixels;
+        int side=width>=dp(600)?dp(32):dp(16);
+        int cols=width>=dp(960)?Math.max(4,width/dp(210)):width>=dp(760)?4:width>=dp(550)?3:2;
+        int w=(width-2*side-dp(10)*(cols-1))/cols;
+        int h=Math.max(dp(84),Math.round(w*(Store.foldable(this)?.74f:1.75f)));
+        LinearLayout head=new LinearLayout(this);head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(side,dp(12),side,0);
+        View back=Glass.circle(this,R.drawable.ic_back,44);
+        back.setOnClickListener(v->onBackPressed());head.addView(back);
+        head.addView(Glass.title(this,"Fold Flow",24),new LinearLayout.LayoutParams(0,-2,1));
+        View find=Glass.circle(this,R.drawable.ic_search,42);
+        View sort=Glass.circle(this,R.drawable.ic_sort,42);
+        head.addView(find);head.addView(sort);outer.addView(head);
+        android.widget.EditText query=new android.widget.EditText(this);
+        query.setHint(L.t("Найти по названию"));query.setSingleLine(true);query.setText(allQuery);
+        query.setTextColor(Glass.WHITE);query.setHintTextColor(Glass.TEXT_3);query.setTextSize(15);
+        query.setBackground(Glass.chrome(this,dp(24),false));query.setPadding(dp(16),dp(10),dp(12),dp(10));
+        query.setVisibility(allQuery.isEmpty()?View.GONE:View.VISIBLE);
+        LinearLayout.LayoutParams qlp=lp(10);qlp.leftMargin=qlp.rightMargin=side;outer.addView(query,qlp);
+        TextView empty=Glass.text(this,"",15,Glass.TEXT_2,false);
+        empty.setGravity(Gravity.CENTER);outer.addView(empty,lp(8));
+        android.widget.GridView grid=new android.widget.GridView(this);allGrid=grid;
+        grid.setNumColumns(cols);grid.setHorizontalSpacing(dp(10));grid.setVerticalSpacing(dp(14));
+        grid.setPadding(side,dp(12),side,dp(115));grid.setClipToPadding(false);
+        grid.setVerticalScrollBarEnabled(false);
+        outer.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
+        List<Collection.Pair> rows=new java.util.ArrayList<>();
+        android.widget.BaseAdapter adapter=new android.widget.BaseAdapter(){
+            public int getCount(){return rows.size();}
+            public Object getItem(int i){return rows.get(i);}
+            public long getItemId(int i){return i;}
+            public View getView(int i,View recycled,android.view.ViewGroup parent){
+                Collection.Pair p=rows.get(i);
+                if(recycled!=null&&recycled.getTag()==p)return recycled;
+                View cell=collectionCell(p,h);cell.setTag(p);return cell;
+            }
+        };
+        grid.setAdapter(adapter);
+        Runnable render=()->{
+            rows.clear();
+            for(Collection.Pair p:Collection.cached(this))
+                if(p.name.toLowerCase(java.util.Locale.ROOT).contains(allQuery.trim().toLowerCase(java.util.Locale.ROOT)))rows.add(p);
+            if(sortByName)rows.sort((x,y)->x.name.compareToIgnoreCase(y.name));
+            else rows.sort(java.util.Comparator.comparingInt(x->x.order));
+            empty.setText(L.t("Ничего не найдено"));empty.setVisibility(rows.isEmpty()?View.VISIBLE:View.GONE);
+            adapter.notifyDataSetChanged();
+            int index=0;
+            for(int i=0;i<rows.size();i++)if(rows.get(i).id.equals(allAnchor)){index=i;break;}
+            grid.setSelection(index);
+        };
+        query.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence t,int a,int b,int c){}
+            public void onTextChanged(CharSequence t,int a,int b,int c){allQuery=t.toString();allAnchor="";render.run();}
+            public void afterTextChanged(android.text.Editable t){}
+        });
+        find.setOnClickListener(v->{
+            android.view.inputmethod.InputMethodManager im=getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if(query.getVisibility()==View.VISIBLE){im.hideSoftInputFromWindow(query.getWindowToken(),0);query.setText("");query.setVisibility(View.GONE);}
+            else{query.setVisibility(View.VISIBLE);query.requestFocus();im.showSoftInput(query,0);}
+        });
+        sort.setOnClickListener(v->Glass.sheet(this,L.t("Сортировка"),null,new String[]{
+                (sortByName?"":"✓  ")+L.t("Новые"),(sortByName?"✓  ":"")+L.t("По названию"),L.t("Отмена")},
+                i->{if(i<2){sortByName=i==1;allAnchor="";render.run();}}));
+        if(!Collection.cached(this).isEmpty())render.run();
+        else{
+            empty.setText(L.t("Загружаем…"));
+            Bg.run(()->{Collection.load(this);runOnUiThread(render);});
+        }
+        return outer;
     }
     void openCollection(Collection.Pair p) {
         latest=transfers.get(p.id);
@@ -881,76 +842,7 @@ abstract class LibraryPart extends DiscoverPart {
         return c;
     }
 
-    View aiSection(boolean inner) {
-        Runnable openAi = () -> { switchTab("catalog"); if (catalogPane != null) catalogPane.selectTab(3); };
-        LinearLayout c = section(L.t("Создание с помощью ИИ"), null, openAi);
-        List<Lib.Item> made = new java.util.ArrayList<>();
-        for (Lib.Item x : Lib.all(this)) if (matches(x, "ai")) made.add(x);
-        made.sort((a, b) -> Long.compare(b.created, a.created));
-        int perRow = inner ? 4 : 3;
-        int tileW = (sectionInnerW() - dp(10) * (perRow - 1)) / perRow;
-        int h = Math.round(tileW * 1.25f);
-        List<View> cells = new java.util.ArrayList<>();
-        if (!made.isEmpty()) {
-            float ac = Store.aspect(this, Store.COVER), ai = Store.aspect(this, Store.INNER);
-            tileThumbH = Math.round((tileW - dp(10) - dp(3)) / (ac + ai));
-            for (int i = 0; i < Math.min(perRow - 1, made.size()); i++) cells.add(tile(made.get(i)));
-        } else {
-            // примеры стилей — красивые градиенты, пока своих ИИ-обоев нет
-            int[][] g = {{0xFF0B1A3A, 0xFF3D52FF, 0xFF8A5CFF}, {0xFF1A0B05, 0xFFFF7A3D, 0xFFFFD6A0}, {0xFF02140F, 0xFF1F8A6B, 0xFF9BE8C8}};
-            String[] nm = {L.t("Космос"), L.t("Закат"), L.t("Природа")};
-            for (int i = 0; i < Math.min(perRow - 1, 3); i++) {
-                FrameLayout f = new FrameLayout(this);
-                f.setBackground(Glass.chrome(this, dp(16), false));
-                f.setPadding(dp(3), dp(3), dp(3), dp(3));
-                View art = new View(this);
-                android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable(
-                        android.graphics.drawable.GradientDrawable.Orientation.TL_BR, g[i]);
-                gd.setCornerRadius(dp(13));
-                art.setBackground(gd);
-                f.addView(art, new FrameLayout.LayoutParams(-1, -1));
-                android.widget.ImageView sp = Glass.icon(this, R.drawable.ic_sparkle, 22);
-                sp.setAlpha(0.85f);
-                f.addView(sp, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
-                TextView t = Glass.text(this, nm[i], 11, Glass.WHITE, false);
-                FrameLayout.LayoutParams tl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-                tl.bottomMargin = dp(10);
-                f.addView(t, tl);
-                f.setLayoutParams(new LinearLayout.LayoutParams(-1, h));
-                f.setClickable(true);
-                Glass.press(f);
-                f.setOnClickListener(v -> openAi.run());
-                cells.add(f);
-            }
-        }
-        // последняя ячейка — «Создать»
-        FrameLayout mk = new FrameLayout(this);
-        android.graphics.drawable.GradientDrawable dg = new android.graphics.drawable.GradientDrawable();
-        dg.setCornerRadius(dp(16));
-        dg.setStroke(dp(1.5f), 0x59FFFFFF, dp(7), dp(6));
-        mk.setBackground(dg);
-        LinearLayout in = new LinearLayout(this);
-        in.setOrientation(LinearLayout.VERTICAL);
-        in.setGravity(Gravity.CENTER);
-        FrameLayout orb = Glass.circle(this, R.drawable.ic_sparkle, 40);
-        orb.setClickable(false);
-        orb.setOnTouchListener(null);
-        in.addView(orb);
-        TextView ct = Glass.text(this, L.t("Создать"), 12, Glass.TEXT_2, false);
-        ct.setGravity(Gravity.CENTER);
-        ct.setPadding(0, dp(8), 0, 0);
-        in.addView(ct, new LinearLayout.LayoutParams(-2, -2));
-        mk.addView(in, new FrameLayout.LayoutParams(-1, -1));
-        mk.setLayoutParams(new LinearLayout.LayoutParams(-1, made.isEmpty() ? h : tileThumbH + dp(10)));
-        mk.setClickable(true);
-        Glass.press(mk);
-        mk.setOnClickListener(v -> openAi.run());
-        cells.add(mk);
-        c.addView(cellRow(cells, perRow), lp(10));
-        return c;
-    }
-
-    LinearLayout libGrid, libChips;
+    LinearLayout libGrid;
     int tileThumbH;
     FrameLayout recentHolder;
     String libQuery = "";
@@ -972,10 +864,6 @@ abstract class LibraryPart extends DiscoverPart {
         prefs.edit().putString(key, v).apply();
         if (libGrid == null || !libGrid.isAttachedToWindow()) { build(); return; }
         String f = prefs.getString("lib_filter", "all");
-        for (int i = 0; i < libChips.getChildCount(); i++) {
-            View ch = libChips.getChildAt(i);
-            Filters.setOn(this, ch, f.equals(ch.getTag()));
-        }
         libGrid.removeAllViews();
         fillGrid(Lib.all(this), f, prefs.getString("lib_sort", "new"));
     }
@@ -998,14 +886,13 @@ abstract class LibraryPart extends DiscoverPart {
             });
         } else shown.sort((a, b) -> Long.compare(b.created, a.created));
 
-        boolean addCell = !selecting && libQuery.isEmpty() && !busy;   // плитка «Добавить» в конце сетки
-        if (shown.isEmpty() && !(addCell && items.isEmpty())) {
+        if (shown.isEmpty()) {
             TextView e = Glass.text(this, busy ? L.t("Готовим встроенные обои…")
                     : !libQuery.isEmpty() ? L.t("Ничего не нашлось по «") + libQuery + "»" : L.t("Здесь пока пусто"), 14, Glass.TEXT_3, false);
             e.setGravity(Gravity.CENTER);
             e.setPadding(0, dp(40), 0, 0);
             col.addView(e);
-            if (!addCell) return;
+            return;
         }
         {
             // крупные плитки на всю ширину: 2 в ряд на внешнем экране, 4 — на внутреннем
@@ -1018,7 +905,6 @@ abstract class LibraryPart extends DiscoverPart {
             tileThumbH = Math.round((tileW - dp(10) - dp(3)) / (ac + ai));
             List<View> cells = new java.util.ArrayList<>();
             for (Lib.Item x : shown) { cells.add(tile(x)); gridOrder.add(x.id); }
-            if (addCell) cells.add(addWallpaperTile());
             LinearLayout row = null;
             for (int i = 0; i < cells.size(); i++) {
                 if (i % perRow == 0) {
@@ -1354,40 +1240,6 @@ abstract class LibraryPart extends DiscoverPart {
     static String plural(int n) {
         int m10 = n % 10, m100 = n % 100;
         return (m10 == 1 && m100 != 11) ? L.t("набор") : (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) ? L.t("набора") : L.t("наборов");
-    }
-
-    /** Пунктирная плитка «Добавить» — последняя в сетке. */
-    View addWallpaperTile() {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        FrameLayout box = new FrameLayout(this);
-        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
-        g.setCornerRadius(dp(18));
-        g.setStroke(dp(1.5f), 0x59FFFFFF, dp(7), dp(6));
-        box.setBackground(g);
-        LinearLayout in = new LinearLayout(this);
-        in.setOrientation(LinearLayout.VERTICAL);
-        in.setGravity(Gravity.CENTER);
-        View plus = Glass.circle(this, R.drawable.ic_plus, 40);
-        plus.setClickable(false);
-        plus.setOnTouchListener(null);
-        in.addView(plus);
-        TextView t = Glass.text(this, L.t("Добавить"), 12, Glass.TEXT_2, false);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(0, dp(8), 0, 0);
-        in.addView(t, new LinearLayout.LayoutParams(-2, -2));
-        box.addView(in, new FrameLayout.LayoutParams(-1, -1));
-        boolean solo=!Store.foldable(this);
-        int th = tileThumbH > 0 ? tileThumbH : dp(100);
-        if(solo)th=Math.max(th,Math.min(dp(264),Math.round(th*1.93f)));
-        card.addView(box, new LinearLayout.LayoutParams(-1, th + dp(10)));
-        TextView pad = Glass.text(this, " ", 12, Glass.TEXT_2, false);
-        pad.setPadding(dp(4), dp(7), dp(4), 0);
-        card.addView(pad);
-        card.setClickable(true);
-        Glass.press(card);
-        card.setOnClickListener(v -> showAddSheet());
-        return card;
     }
 
     void showAddSheet() {

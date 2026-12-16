@@ -155,7 +155,7 @@ public class ApplyActivity extends Activity {
             });
             acts.add(R.drawable.ic_edit, L.t("Переименовать"), () -> rename(ttl));
             acts.add(R.drawable.ic_play, L.t("Предпросмотр"), () -> {
-                startActivity(Lib.preview(this,item));
+                stopPreview();startActivity(Lib.preview(this,item).putExtra("sequence",Store.foldable(this)).putExtra("icons",showIcons));
             });
             acts.add(R.drawable.ic_share, L.t("Поделиться"), () -> Share.pair(this, item));
         }

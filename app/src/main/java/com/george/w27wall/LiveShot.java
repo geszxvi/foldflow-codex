@@ -211,7 +211,7 @@ final class LiveShot extends FrameLayout {
             " float2 dir = len > 0.001 ? d / len : float2(0.0);\n half4 c = image.eval(p + dir * wave * 0.016 * size.y);\n" +
             " return half4(c.rgb + half3(max(wave, 0.0) * 0.09), c.a);\n}\n";
 
-    private static final String ADJUST_AGSL =
+    static final String ADJUST_AGSL =
             "uniform shader image;\n uniform float3 a0;\n uniform float3 a1;\n uniform float3 a2;\n uniform float2 size;\n" +
             "half4 main(float2 p) {\n half4 col = image.eval(p);\n float3 c = float3(col.rgb);\n" +
             " c *= exp2(a0.x * 0.9);\n" +

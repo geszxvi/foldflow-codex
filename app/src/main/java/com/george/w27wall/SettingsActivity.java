@@ -69,6 +69,8 @@ public class SettingsActivity extends SettingsPart {
         if (savedInstanceState != null) {
             tab = savedInstanceState.getString("tab", tab);
             sub = savedInstanceState.getString("sub");
+            allQuery=savedInstanceState.getString("allQuery","");allAnchor=savedInstanceState.getString("allAnchor","");
+            sortByName=savedInstanceState.getBoolean("catalogSort");
             libQuery=savedInstanceState.getString("libQuery","");effectFocus=savedInstanceState.getString("effectFocus");
             addFor = savedInstanceState.getString("addFor");
             applyAfterCrop = savedInstanceState.getString("applyAfterCrop");
@@ -166,6 +168,7 @@ public class SettingsActivity extends SettingsPart {
         out.putString("libQuery",libQuery);
         out.putString("effectFocus",effectFocus);
         out.putString("tab", tab);
+        rememberGrid();out.putString("allQuery",allQuery);out.putString("allAnchor",allAnchor);out.putBoolean("catalogSort",sortByName);
         out.putString("sub", sub);
         out.putString("addFor", addFor);
         out.putString("applyAfterCrop", applyAfterCrop);
@@ -362,7 +365,7 @@ public class SettingsActivity extends SettingsPart {
     }
 
     void closeSub() {
-        forgetTransfer();
+        rememberGrid();forgetTransfer();
         sub = null;
         // выбор живёт только внутри списка: уходим из него — выбор сбрасывается вместе с панелью
         if (selecting) { selecting = false; selected.clear(); }
@@ -389,7 +392,6 @@ public class SettingsActivity extends SettingsPart {
     public void onBackPressed() {
         // «Назад» сначала снимает выбор (как в галерее), и только потом уходит со страницы
         if (selecting) { selecting = false; selected.clear(); refreshLibrary(); return; }
-        if ("catalog".equals(tab)&&catalogPane!=null&&catalogPane.backToWeb())return;
         if (sub != null) { closeSub(); return; }
         super.onBackPressed();
     }
@@ -402,6 +404,7 @@ public class SettingsActivity extends SettingsPart {
     /** Корень с панелью вкладок создаётся один раз — панель живёт между переходами. */
     void ensureRoot() {
         if (root != null && here.equals(builtFor)) return;
+        rememberGrid();
         builtFor = here;
         root = Glass.backdrop(this);
         if(catalogPane!=null)catalogPane.savePosition();
@@ -467,6 +470,7 @@ public class SettingsActivity extends SettingsPart {
         if (newTab.equals(tab) && currentPage != null) return;
         int dir = Integer.compare(tabIndex(newTab), tabIndex(tab));
         forgetTransfer();
+        rememberGrid();
         tab = newTab;
         sub = null;
         if (selecting) { selecting = false; selected.clear(); }
@@ -496,6 +500,7 @@ public class SettingsActivity extends SettingsPart {
     View makePage(String which) {
         boolean inner = Store.INNER.equals(here);
         if ("catalog".equals(which)) {
+            if("catalog_all".equals(sub))return collectionPage();
             if (catalogPane == null) catalogPane = new CatalogPane(this, new CatalogPane.Host() {
                 @Override public void importFile(String path, boolean video, boolean apply, String name, String tag) {
                     SettingsActivity.this.importFile(path, video, apply, name, tag);
@@ -554,7 +559,7 @@ public class SettingsActivity extends SettingsPart {
         if ("settings".equals(which) && sub != null) {
             kicker.setText(L.t("НАСТРОЙКИ"));
             kicker.setVisibility(View.VISIBLE);
-            t = "animation".equals(sub) ? L.t("Анимация") : "effects".equals(sub) ? L.t("Эффекты") : L.t("Система");
+            t = "animation".equals(sub) ? L.t("Анимация") : "effects".equals(sub) ? L.t("Эффекты") : "rotation".equals(sub)?L.t("Смена обоев"):"storage".equals(sub)?L.t("Хранилище"):L.t("Система");
             View back = Glass.circle(this, R.drawable.ic_back, 48);
             back.setOnClickListener(v -> closeSub());
             LinearLayout.LayoutParams bl = (LinearLayout.LayoutParams) back.getLayoutParams();
@@ -583,10 +588,6 @@ public class SettingsActivity extends SettingsPart {
         libFill = false;
         if ("library".equals(which) && sub == null) {
             buildLibraryHome(col, inner);                   // главная — карточки-секции
-            return scroll;
-        }
-        if ("library".equals(which) && "collection".equals(sub)) {
-            buildCollectionPage(col, inner);                // вся коллекция — обычной вложенной страницей
             return scroll;
         }
         if ("library".equals(which) && wideLayout()) {
@@ -708,6 +709,15 @@ public class SettingsActivity extends SettingsPart {
         if (req == REQ_PICK_AI) {
             if (res == RESULT_OK && data != null && data.getData() != null && pickImageDone != null) pickImageDone.accept(data.getData());
             pickImageDone = null;
+            return;
+        }
+        if(req==REQ_PREVIEW_PAIR){
+            if(res==RESULT_OK&&data!=null){
+                String key=data.getStringExtra("pair_id");
+                for(Collection.Pair p:Collection.cached(this))if(p.id.equals(key)){
+                    openCollection(p);break;
+                }
+            }
             return;
         }
         if (req == REQ_APPLY_ITEM) {

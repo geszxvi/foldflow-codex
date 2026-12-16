@@ -240,20 +240,18 @@ abstract class DiscoverPart extends ScreensPart {
 
     // ---------- «Экраны»: подборка дня ----------
 
-    static java.util.List<Catalog.Entry> dailyCache;
     static Sources.Hit dailyHit;
     static String dailyHitKey;
-    static long dailyAt;
 
     /**
      * Подборка дня: по дням чередуются источники — наш каталог, лучшее за сутки на Wallhaven
      * и видео «выбор редакции» Pixabay (если есть ключ). Выбор стабилен в течение дня.
      */
     View dailyCard() {
-        // Крупная карточка: превью на всю ширину (видео играет без звука), название, автор, тип и размер, две кнопки
         boolean innerHere = Store.INNER.equals(here);
         LinearLayout c = Glass.card(this);
-        c.setPadding(dp(14), dp(14), dp(14), dp(14));
+        c.setPadding(dp(1),0,dp(1),dp(1));
+        Glass.roundClip(c,dp(26));
         int today = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR);
         // ↻ сдвигает подборку: другой источник и другой выбор, до конца дня
         int shift = prefs.getInt("daily_shift_" + today, 0);
@@ -265,6 +263,7 @@ abstract class DiscoverPart extends ScreensPart {
 
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(16),dp(4),dp(16),dp(4));
         TextView k = Glass.text(this, L.t("Подборка дня"), 17, Glass.WHITE, false);
         head.addView(k, new LinearLayout.LayoutParams(0, -2, 1f));
         // маленькая ↻ слева от названия источника — следующая подборка
@@ -276,6 +275,7 @@ abstract class DiscoverPart extends ScreensPart {
         rfBox.setContentDescription(L.t("Обновить"));
         rfBox.setOnClickListener(v -> {
             v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            rfBox.setEnabled(false);
             rf.animate().rotationBy(360f).setDuration(600).setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f)).start();
             prefs.edit().putInt("daily_shift_" + today, shift + 1).apply();
             dailyHit = null;
@@ -292,20 +292,23 @@ abstract class DiscoverPart extends ScreensPart {
                 fresh.animate().alpha(1f).setDuration(260).start();
             }).start();
         });
-        head.addView(rfBox, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        head.addView(rfBox, new LinearLayout.LayoutParams(dp(44), dp(44)));
         TextView src = Glass.text(this, kind == 0 ? "Fold Flow 2" : kind == 1 ? "Wallhaven" : "Pixabay", 12, Glass.TEXT_3, false);
         head.addView(src);
         c.addView(head);
 
         int side = dp(innerHere ? 48 : 20);
-        int pw = getResources().getDisplayMetrics().widthPixels - 2 * side - dp(28);
-        int ph = Math.min(Math.round(pw * 0.5f), dp(innerHere ? 240 : 200));
+        int pw = getResources().getDisplayMetrics().widthPixels - 2 * side;
+        int ph = Math.min(Math.round(pw * .52f),dp(innerHere?260:212));
         FrameLayout pv = new FrameLayout(this);
-        pv.setBackground(Glass.chrome(this, dp(18), false));
-        Glass.roundClip(pv, dp(18));
+        pv.setBackgroundColor(0xFF0D0E11);
         android.widget.ImageView img = new android.widget.ImageView(this);
         img.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
         pv.addView(img, new FrameLayout.LayoutParams(-1, -1));
+        View shadow=new View(this);
+        shadow.setBackground(new android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0,0x77000000}));
+        pv.addView(shadow,new FrameLayout.LayoutParams(-1,dp(76),Gravity.BOTTOM));
         TextView badge = Glass.text(this, "", 11, Glass.WHITE, false);
         badge.setPadding(dp(10), dp(4), dp(10), dp(4));
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
@@ -318,82 +321,38 @@ abstract class DiscoverPart extends ScreensPart {
         bl.leftMargin = bl.bottomMargin = dp(10);
         pv.addView(badge, bl);
         c.addView(pv, new LinearLayout.LayoutParams(-1, ph));
-        ((LinearLayout.LayoutParams) pv.getLayoutParams()).topMargin = dp(12);
-
-        LinearLayout foot = new LinearLayout(this);
-        foot.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout txt = new LinearLayout(this);
-        txt.setOrientation(LinearLayout.VERTICAL);
-        TextView name = Glass.text(this, L.t("Загружаем…"), 15, Glass.WHITE, false);
-        name.setSingleLine(true);
-        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        txt.addView(name);
-        TextView meta = Glass.text(this, "", 12, Glass.TEXT_2, false);
-        meta.setSingleLine(true);
-        meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        meta.setPadding(0, dp(2), 0, 0);
-        txt.addView(meta);
-        // на узком внешнем экране кнопки — отдельной строкой во всю ширину
-        boolean narrow = !innerHere;
-        if (narrow) foot.setOrientation(LinearLayout.VERTICAL);
-        foot.addView(txt, narrow ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1f));
-        LinearLayout row = new LinearLayout(this);
-        TextView look = Filters.chip(this, L.t("Посмотреть"));
-        TextView go = Filters.chip(this, L.t("Применить"));
-        Filters.setOn(this, go, true);
-        row.addView(look, narrow ? new LinearLayout.LayoutParams(0, -2, 1f) : new LinearLayout.LayoutParams(-2, -2));
-        LinearLayout.LayoutParams gl = narrow ? new LinearLayout.LayoutParams(0, -2, 1f) : new LinearLayout.LayoutParams(-2, -2);
-        gl.leftMargin = dp(8);
-        row.addView(go, gl);
-        row.setVisibility(View.INVISIBLE);
-        LinearLayout.LayoutParams rwl = new LinearLayout.LayoutParams(narrow ? -1 : -2, -2);
-        if (narrow) rwl.topMargin = dp(12);
-        // кнопок нет: нажатие на картинку открывает её целиком, там — «Применить»
-        c.addView(foot, lp(12));
+        FrameLayout play=Glass.circleOnPhoto(this,R.drawable.ic_play,44);
+        android.graphics.drawable.GradientDrawable disc=new android.graphics.drawable.GradientDrawable();
+        disc.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        disc.setColor(0x663E454C);disc.setStroke(dp(1),0x88FFFFFF);play.setBackground(disc);
+        play.setContentDescription(L.t("Предпросмотр"));
+        FrameLayout.LayoutParams pp=new FrameLayout.LayoutParams(dp(44),dp(44),Gravity.BOTTOM|Gravity.END);
+        pp.rightMargin=pp.bottomMargin=dp(12);pv.addView(play,pp);
+        play.setVisibility(View.GONE);
+        play.setOnClickListener(v->pv.performClick());
+        TextView name=Glass.text(this,L.t("Загружаем…"),14,Glass.TEXT_2,false);
+        name.setGravity(Gravity.CENTER);pv.addView(name,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
         Glass.press(pv);
-
-        if (kind == 0) {
-            java.util.function.Consumer<java.util.List<Catalog.Entry>> show = list -> {
-                if (list == null || list.isEmpty()) { name.setText(Net.online(this) ? L.t("Нет связи с каталогом") : Net.offlineText()); return; }
-                Catalog.Entry e = list.get(day % list.size());
-                name.setText(e.name);
-                meta.setText(e.desc != null && !e.desc.isEmpty() ? e.desc : L.t("Пара для двух экранов"));
-                badge.setText(L.t("Пара"));
-                badge.setVisibility(View.VISIBLE);
-                if (e.thumb != null) Thumbs.load(this, e.thumb, img, pw);
-                // нажатие: скачать пару и открыть окно «Применить» (предпросмотр на двух экранах)
-                boolean[] busy = {false};
-                pv.setOnClickListener(v -> {
-                    if (busy[0]) return;
-                    String got = prefs.getString("catalog_got_" + e.id, null);
-                    if (got != null && Lib.get(this, got) != null) { openApply(got); return; }
-                    busy[0] = true;
-                    String was = badge.getText().toString();
-                    badge.setText("0%");
-                    Bg.run(() -> {
-                        Lib.Item it = null;
-                        try { it = Catalog.install(this, e, p -> runOnUiThread(() -> badge.setText(p + "%"))); }
-                        catch (Throwable ex) { Store.log(this, L.t("подборка дня: ") + ex.getMessage()); }
-                        Lib.Item fit = it;
-                        runOnUiThread(() -> {
-                            busy[0] = false;
-                            badge.setText(was);
-                            if (fit == null) { Toast.makeText(this, L.t("Не удалось скачать — попробуйте ещё раз"), Toast.LENGTH_SHORT).show(); return; }
-                            fit.tag = "catalog";
-                            Lib.put(this, fit);
-                            prefs.edit().putString("catalog_got_" + e.id, fit.id).apply();
-                            openApply(fit.id);
-                        });
-                    });
-                });
+        if(kind==0){
+            LibraryPart host=(LibraryPart)this;
+            java.util.function.Consumer<java.util.List<Collection.Pair>> show=list->{
+                if(isDestroyed()||isFinishing())return;
+                if(list.isEmpty()){name.setText(Net.online(this)?L.t("Не удалось загрузить"):Net.offlineText());return;}
+                Collection.Pair p=list.get(Math.floorMod(today+shift,list.size()));
+                boolean solo=Collection.portrait(this,p);
+                name.setVisibility(View.GONE);badge.setVisibility(View.VISIBLE);
+                badge.setText(p.name);badge.setSingleLine(true);badge.setMaxWidth(pw-dp(96));
+                badge.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                Thumbs.load(this,solo&&p.phoneThumb!=null?p.phoneThumb:p.thumb,img,pw);
+                if(!solo)img.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+                play.setVisibility(View.VISIBLE);
+                pv.setContentDescription(p.name);pv.setOnClickListener(v->host.previewPair(p));
             };
-            if (dailyCache != null && System.currentTimeMillis() - dailyAt < 3600_000L) show.accept(dailyCache);
-            else Bg.run(() -> {
-                java.util.List<Catalog.Entry> l = null;
-                try { l = Catalog.fetch(); } catch (Throwable ignored) { }
-                java.util.List<Catalog.Entry> fl = l;
-                if (fl != null) { dailyCache = fl; dailyAt = System.currentTimeMillis(); }
-                runOnUiThread(() -> show.accept(fl));
+            java.util.List<Collection.Pair> known=Collection.cached(this);
+            if(!known.isEmpty())show.accept(known);
+            else Bg.run(()->{
+                java.util.List<Collection.Pair> fresh=Collection.load(this);
+                runOnUiThread(()->show.accept(fresh));
             });
             return c;
         }
@@ -402,15 +361,13 @@ abstract class DiscoverPart extends ScreensPart {
         String dayKey = day + ":" + kind;
         java.util.function.Consumer<Sources.Hit> showHit = h -> {
             if (h == null) { name.setText(Net.online(this) ? L.t("Нет связи с ") + (video ? "Pixabay" : "Wallhaven") : Net.offlineText()); return; }
-            name.setText(video ? L.t("Видео дня") : L.t("Лучшее за сутки"));
-            String who = h.credit == null ? "" : h.credit.replace("Pixabay · ", "").replace("Wallhaven · ", "");
-            String size = h.w > 0 && h.h > 0 ? h.w + "×" + h.h : "";
-            meta.setText((who.isEmpty() ? "" : who + (size.isEmpty() ? "" : " · ")) + size);
+            name.setVisibility(View.GONE);
+            pv.setContentDescription((h.credit==null?"":h.credit)+" "+h.w+"×"+h.h);
+            play.setVisibility(video?View.VISIBLE:View.GONE);
             badge.setText(video ? L.t("Видео") + (h.h >= 2160 || h.w >= 3840 ? " · 4K" : h.h >= 1440 || h.w >= 2560 ? " · 2K" : " · HD")
                     : L.t("Картинка") + (h.w >= 3840 ? " · 4K" : h.w >= 2560 ? " · 2K" : ""));
             badge.setVisibility(View.VISIBLE);
             Thumbs.load(this, h.thumb, img, pw);
-            if (video && h.preview != null && !h.preview.isEmpty()) livePreview(pv, img, h.preview);
             // прогресс скачивания — на значке карточки
             Runnable apply = () -> downloadAndOpen(h, badge, video ? L.t("Pixabay · видео дня") : L.t("Wallhaven · лучшее за сутки"),
                     video ? "pixabay" : "wallhaven", true);
@@ -440,111 +397,15 @@ abstract class DiscoverPart extends ScreensPart {
                 if (!hits.isEmpty()) hit = hits.get(Math.floorMod(day, Math.min(shift == 0 ? 8 : 24, hits.size())));
             } catch (Throwable e) { Store.log(this, L.t("подборка дня: ") + e.getMessage()); }
             Sources.Hit h = hit;
-            if (h != null) { dailyHit = h; dailyHitKey = dayKey; if (h.video) prefetchPreview(h.preview); }
+            if (h != null) { dailyHit = h; dailyHitKey = dayKey; }
             runOnUiThread(() -> showHit.accept(h));
         });
         return c;
     }
 
-    /** Живое превью: маленький ролик без звука по кругу поверх картинки; останавливается, когда карточка уходит с экрана. */
     /** Когда последний раз меняли обои: живые обои в этот момент перезапускают свои видеоплееры. */
     static long lastApplyAt;
     volatile boolean uiResumed;
-    /** Один фоновый поток для превью: плеер создаётся, готовится и освобождается только в нём, по очереди. */
-    static android.os.Handler previewH;
-
-    static android.os.Handler previewHandler() {
-        if (previewH == null) {
-            android.os.HandlerThread t = new android.os.HandlerThread("daily-preview");
-            t.start();
-            previewH = new android.os.Handler(t.getLooper());
-        }
-        return previewH;
-    }
-
-    /** Маленький ролик превью хранится в кэше: со второго раза (и после подгрузки заранее) стартует мгновенно. */
-    java.io.File previewFile(String url) {
-        return new java.io.File(getCacheDir(), "daily_prev_" + Integer.toHexString(url.hashCode()) + ".mp4");
-    }
-
-    /** Подгрузить ролик превью заранее, в фоне, пока страница строится. */
-    void prefetchPreview(String url) {
-        if (url == null || url.isEmpty()) return;
-        java.io.File f = previewFile(url);
-        if (f.exists() && f.length() > 0) return;
-        previewHandler().post(() -> {
-            if (f.exists() && f.length() > 0) return;
-            java.io.File tmp = new java.io.File(f.getPath() + ".part");
-            try { Catalog.download(url, tmp, null); if (!tmp.renameTo(f)) tmp.delete(); } catch (Throwable e) { tmp.delete(); }
-        });
-    }
-
-    void livePreview(FrameLayout box, android.widget.ImageView still, String url) {
-        // Всё, что касается сети и плеера (подготовка и освобождение), — только в фоне:
-        // release() во время загрузки ролика может надолго заблокировать поток, и приложение «не отвечает»
-        android.view.TextureView tv = new android.view.TextureView(this);
-        tv.setAlpha(0f);
-        box.addView(tv, 1, new FrameLayout.LayoutParams(-1, -1));
-        Object lock = new Object();
-        android.media.MediaPlayer[] mp = {null};
-        boolean[] gone = {false};
-        tv.setSurfaceTextureListener(new android.view.TextureView.SurfaceTextureListener() {
-            @Override public void onSurfaceTextureAvailable(android.graphics.SurfaceTexture st, int w, int h) {
-                gone[0] = false;
-                android.view.Surface surf = new android.view.Surface(st);
-                // Запускаем не сразу: сначала дать обоям спокойно перезапустить свои плееры после «Применить»,
-                // и только пока приложение на экране
-                long since = System.currentTimeMillis() - lastApplyAt;
-                long wait = since < 3000 ? 3000 - since : 0;          // сразу; только сразу после «Применить» — чуть позже
-                Runnable job = () -> {
-                    if (!uiResumed) { synchronized (lock) { gone[0] = true; } return; }
-                    android.media.MediaPlayer m = new android.media.MediaPlayer();
-                    synchronized (lock) { if (gone[0]) { m.release(); return; } mp[0] = m; }
-                    try {
-                        m.setSurface(surf);
-                        java.io.File local = previewFile(url);
-                        m.setDataSource(local.exists() && local.length() > 0 ? local.getAbsolutePath() : url);
-                        m.setLooping(true);
-                        m.setVolume(0f, 0f);
-                        m.prepare();
-                        int vw = m.getVideoWidth(), vh = m.getVideoHeight();
-                        boolean late;
-                        synchronized (lock) { late = gone[0]; if (!late) m.start(); }
-                        if (late) { try { m.release(); } catch (Throwable ignored) { } return; }   // страницу уже закрыли
-                        runOnUiThread(() -> {
-                            if (vw > 0 && vh > 0 && tv.getWidth() > 0) {        // обрезка по центру, как у картинки
-                                float sc = Math.max(tv.getWidth() / (float) vw, tv.getHeight() / (float) vh);
-                                android.graphics.Matrix mx = new android.graphics.Matrix();
-                                mx.setScale(vw * sc / tv.getWidth(), vh * sc / tv.getHeight(), tv.getWidth() / 2f, tv.getHeight() / 2f);
-                                tv.setTransform(mx);
-                            }
-                            tv.animate().alpha(1f).setDuration(400).start();
-                        });
-                    } catch (Throwable e) {
-                        synchronized (lock) { if (mp[0] == m) mp[0] = null; }
-                        try { m.release(); } catch (Throwable ignored) { }
-                    }
-                };
-                if (wait == 0) previewHandler().post(job);
-                else tv.postDelayed(() -> { synchronized (lock) { if (gone[0]) return; } previewHandler().post(job); }, wait);
-            }
-            @Override public void onSurfaceTextureSizeChanged(android.graphics.SurfaceTexture st, int w, int h) { }
-            @Override public boolean onSurfaceTextureDestroyed(android.graphics.SurfaceTexture st) {
-                android.media.MediaPlayer m;
-                synchronized (lock) { gone[0] = true; m = mp[0]; mp[0] = null; }
-                tv.setAlpha(0f);
-                // Сначала плеер отпускает поверхность, и только потом она уничтожается — в фоне и строго по очереди.
-                // Раньше поверхность уничтожалась сразу, пока плеер ещё в неё писал: это могло подвесить отрисовку.
-                previewHandler().post(() -> {
-                    if (m != null) { try { m.setSurface(null); } catch (Throwable ignored) { } try { m.release(); } catch (Throwable ignored) { } }
-                    try { st.release(); } catch (Throwable ignored) { }
-                });
-                return false;
-            }
-            @Override public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture st) { }
-        });
-    }
-
     /** Скачать находку и открыть окно «Применить» (или обычное добавление в «Мои обои»). */
     void downloadAndOpen(Sources.Hit h, TextView progress, String name, String tag, boolean applyNow) {
         progress.setEnabled(false);

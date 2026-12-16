@@ -950,6 +950,18 @@ final class L {
         m.put("Совместите конец внешнего кадра слева и начало внутреннего справа.", "Match the last cover frame on the left with the first inner frame on the right.");
         m.put("Изменить фрагмент", "Edit clip");
         m.put("Обои меняются по очереди из выбранного списка.", "Wallpapers cycle through the selected list.");
+        m.put("Папка", "Folder");
+        m.put("Папки", "Folders");
+        m.put("Библиотека", "Library");
+        m.put("Ничего не найдено", "No matches");
+        m.put("Смена обоев", "Wallpaper rotation");
+        m.put("По расписанию", "Scheduled");
+        m.put("Вручную", "Manual");
+        m.put("Хранилище", "Storage");
+        m.put("Обои и кэш миниатюр", "Wallpapers and thumbnail cache");
+        m.put("Кнопка в шторке, цвета, экономия заряда", "Quick settings, colors and battery saver");
+        m.put("Скрыть подборку дня", "Hide daily pick");
+        m.put("В разделе «Мои обои»", "In My wallpapers");
     }
 
     private L() { }
