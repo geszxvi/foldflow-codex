@@ -120,6 +120,23 @@ public class DiagActivity extends Activity {
                 : (ru ? "Последнее раскрытие\n" : "Last unfold\n") + report, 13, Glass.WHITE, false));
         col.addView(launch, lp(14));
 
+        LinearLayout model = Glass.card(this);
+        LinearLayout modelRow = new LinearLayout(this);
+        modelRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        modelRow.addView(Glass.text(this, ru ? "3D-модель телефона" : "3D phone model",
+                15, Glass.WHITE, true),new LinearLayout.LayoutParams(0,-2,1f));
+        Glass.Toggle modelToggle = new Glass.Toggle(this,p.getBoolean(FoldGL.ENABLED,false));
+        modelToggle.setListener(on -> p.edit().putBoolean(FoldGL.ENABLED,on).apply());
+        modelRow.addView(modelToggle);
+        model.addView(modelRow);
+        TextView modelHint=Glass.text(this,ru
+                ? "Только для анимации раскрытия в предпросмотре. Выключите для сравнения с обычным вариантом."
+                : "Only affects unfolding in the preview. Turn off to compare with the standard version.",
+                12, Glass.TEXT_2,false);
+        modelHint.setPadding(0,Glass.dp(this,6),0,0);
+        model.addView(modelHint);
+        col.addView(model,lp(14));
+
         // Проверка шарнира: какой точностью угол доходит до обычного приложения
         LinearLayout hc = Glass.card(this);
         hc.addView(Glass.text(this, L.t("Угол шарнира"), 15, Glass.WHITE, true));

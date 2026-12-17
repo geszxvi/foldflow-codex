@@ -12,6 +12,10 @@ import java.io.File;
 final class FoldPlayer {
     final Activity host;
     final Stage stage;
+    final FoldGL gl;
+    private boolean uploading,rendered;
+    Runnable onGpuFailure=()->{};
+    private final Runnable timeout=()->{if(this.resumed&&!rendered)onGpuFailure.run();};
     final Panel cover,inner;
     final float[] adjustments;
     final PhoneUi.Status status;
@@ -24,14 +28,35 @@ final class FoldPlayer {
     int overlay;
     Runnable onEnter=()->{},onEnd=()->{},onError=()->{};
     FoldPlayer(Activity host,Lib.Item a,Lib.Item b,String u,String v,
-               float[] adjustments,int overlay,LiveShot original){
+               float[] adjustments,int overlay,LiveShot original,boolean useGL){
         this.host=host;this.overlay=overlay;this.original=original;
         this.adjustments=adjustments;
         status=PhoneUi.Status.get(host);
         stage=new Stage();
         cover=new Panel(Store.COVER,a,u);
         inner=new Panel(Store.INNER,b,v);
-        stage.addView(cover);stage.addView(inner);
+        gl=useGL?new FoldGL(host,adjustments,new FoldGL.Listener(){
+            public void outputs(Surface outer,Surface inside){
+                if(!resumed)return;
+                stage.removeCallbacks(timeout);
+                cover.surface=outer;inner.surface=inside;
+                cover.load();inner.load();
+            }
+            public void firstFrame(){
+                stage.post(()->{
+                    if(!resumed)return;
+                    stage.removeCallbacks(timeout);
+                    rendered=true;advance();
+                });
+            }
+            public void unavailable(){if(resumed)onGpuFailure.run();}
+        }):null;
+        if(gl==null){
+            stage.addView(cover);stage.addView(inner);
+        }else{
+            gl.setAlpha(.01f);
+            stage.addView(gl,new FrameLayout.LayoutParams(-1,-1));
+        }
         active=cover;
     }
 
@@ -42,10 +67,12 @@ final class FoldPlayer {
         coverDone=innerDone=false;
         active=cover;
         stage.reset();
+        if(gl!=null)stage.postDelayed(timeout,4000);
         cover.prepare();inner.prepare();
     }
     void pause(){
         resumed=false;++epoch;
+        stage.removeCallbacks(timeout);
         stage.cancel();
         cover.reset();inner.reset();
     }
@@ -54,6 +81,15 @@ final class FoldPlayer {
         if(active!=cover||inner.failed||stage.entering)return;
         if(!inner.ready){cover.message.setText(L.t("Загружаем…"));return;}
         cover.message.setText("");
+        if(gl!=null&&!rendered){
+            if(uploading)return;
+            uploading=true;
+            stage.postDelayed(timeout,4000);
+            try{
+                gl.prepare(cover.frame,cover.labels(),cover.crop(),inner.frame,inner.labels(),inner.crop());
+            }catch(RuntimeException | OutOfMemoryError error){onGpuFailure.run();}
+            return;
+        }
         onEnter.run();
         stage.enter();
     }
@@ -68,8 +104,7 @@ final class FoldPlayer {
         stage.postDelayed(()->{if(request==epoch&&resumed)onEnd.run();},160);
     }
 
-    // The camera is fixed at the hinge. Only the front leaf turns.
-    // Clip a single live inner display twice so both leaves always show the same frame.
+    // The same timeline drives the default canvas and the optional GPU scene.
     final class Stage extends FrameLayout {
         final android.view.animation.PathInterpolator outE=new android.view.animation.PathInterpolator(.2f,0,0,1);
         final android.view.animation.PathInterpolator inOut=new android.view.animation.PathInterpolator(.45f,0,.15f,1);
@@ -104,6 +139,10 @@ final class FoldPlayer {
                 time=(float)x.getAnimatedValue();
                 arrival=outE.getInterpolation(seg(time,150,700));
                 open=inOut.getInterpolation(seg(time,850,2150));
+                if(gl!=null){
+                    gl.setAlpha(Math.max(.01f,arrival));
+                    if(opening)gl.pose(open);
+                }
                 invalidate();
                 if(!opening){
                     if(time>=380&&!cover.started)cover.start();
@@ -126,6 +165,7 @@ final class FoldPlayer {
             animateTime(850,2150);
         }
         @Override protected void onMeasure(int ws,int hs){
+            if(gl!=null){super.onMeasure(ws,hs);return;}
             int w=MeasureSpec.getSize(ws),h=MeasureSpec.getSize(hs);
             setMeasuredDimension(w,h);
             float ratio=FoldShell.OPEN_RATIO;
@@ -138,6 +178,7 @@ final class FoldPlayer {
             }
         }
         @Override protected void onLayout(boolean change,int l,int t,int r,int b){
+            if(gl!=null){super.onLayout(change,l,t,r,b);return;}
             for(int i=0;i<getChildCount();i++){
                 View v=getChildAt(i);v.layout(0,0,v.getMeasuredWidth(),v.getMeasuredHeight());
             }
@@ -151,6 +192,7 @@ final class FoldPlayer {
             drawChild(c,p,getDrawingTime());c.restore();
         }
         @Override protected void dispatchDraw(Canvas c){
+            if(gl!=null){super.dispatchDraw(c);return;}
             if(active==null)return;
             if(!entering){
                 // Both media surfaces must get a hardware draw before playback.
@@ -376,11 +418,26 @@ final class FoldPlayer {
             started=true;
             if(clip==null){
                 int request=epoch;
-                postDelayed(()->{if(run==request&&epoch==request)completed(this);},900);return;
+                stage.postDelayed(()->{if(run==request&&epoch==request)completed(this);},900);return;
             }
             Clip current=clip;
             float speed=Store.speed(Store.prefs(getContext()));
             UnfoldWallpaperService.media().post(()->current.start(speed));
+        }
+        float displayAspect(){
+            return (this==FoldPlayer.this.cover?FoldMesh.OUTER_W:FoldMesh.DISPLAY_W)/FoldMesh.DISPLAY_H;
+        }
+        float[] crop(){return Lib.effectiveCrop(slot,displayAspect());}
+        Bitmap labels(){
+            int h=Math.min(1440,Math.max(240,stage.getHeight()-2*dp(12)));
+            int w=Math.round(h*displayAspect());
+            Bitmap bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+            Canvas canvas=new Canvas(bitmap);
+            if(original!=null&&role.equals(originalRole)&&original.getWidth()>0&&original.getHeight()>0){
+                canvas.scale((float)w/original.getWidth(),(float)h/original.getHeight());
+                original.drawOverlays(canvas);
+            }else if(overlay>0)PhoneUi.draw(canvas,host,w,h,role,overlay==2,status);
+            return bitmap;
         }
         void transform(){
             int w=video.getWidth(),h=video.getHeight();

@@ -119,13 +119,18 @@ final class ScreenPreview {
     /** The handset is mounted only for the folding sequence. */
     private void previewOpening(FrameLayout root,View frame,LiveShot shot,String screen,
                                 Lib.Item draft,boolean lock,float[] adjustments,int topInset,int bottom){
+        previewOpening(root,frame,shot,screen,draft,lock,adjustments,topInset,bottom,
+                prefs.getBoolean(FoldGL.ENABLED,false));
+    }
+    private void previewOpening(FrameLayout root,View frame,LiveShot shot,String screen,
+                                Lib.Item draft,boolean lock,float[] adjustments,int topInset,int bottom,boolean useGL){
         if(dismissOpening!=null){stopOpening();return;}
         Lib.Item a=openingItem(Store.COVER,draft,lock),b=openingItem(Store.INNER,draft,lock);
         if(((a==null||a.cover==null)&&coverUrl==null)||((b==null||b.inner==null)&&innerUrl==null)){
             shot.play();return;
         }
         shot.freeze();
-        FoldPlayer model=new FoldPlayer(host,a,b,coverUrl,innerUrl,adjustments.clone(),shot.homeUi()?2:1,shot);
+        FoldPlayer model=new FoldPlayer(host,a,b,coverUrl,innerUrl,adjustments.clone(),shot.homeUi()?2:1,shot,useGL);
         model.originalRole=screen;
         View stage=model.stage;
         float scale=frame.getScaleX();
@@ -149,6 +154,15 @@ final class ScreenPreview {
                 .setInterpolator(new android.view.animation.PathInterpolator(.2f,0,0,1))
                 .withEndAction(()->{if(coverUrl==null&&innerUrl==null)shot.stop();}).start();
         model.onError=()->{stopOpening();shot.play();};
+        model.onGpuFailure=()->{
+            if(!stage.isAttachedToWindow())return;
+            stopOpening();
+            if(!host.isFinishing()&&root.isAttachedToWindow()){
+                android.widget.Toast.makeText(host,L.russian()?"3D недоступно. Обычный просмотр":
+                        "3D unavailable. Using standard preview",android.widget.Toast.LENGTH_SHORT).show();
+                previewOpening(root,frame,shot,screen,draft,lock,adjustments,topInset,bottom,false);
+            }
+        };
         model.onEnd=()->{
             frame.animate().alpha(1).setDuration(300).start();
             stage.animate().alpha(0).setDuration(300).withEndAction(this::stopOpening).start();
