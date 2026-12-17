@@ -298,6 +298,14 @@ abstract class ScreensPart extends HostBase {
         preview=new ScreenPreview(this,null,prefs.getBoolean("mock_icons",false),null,null,null);
         preview.show(screen,false);
     }
+    boolean backFromPreview(){
+        if(preview==null)return false;
+        preview.back();
+        return true;
+    }
+    void releasePreview(){
+        if(preview!=null)preview.close();
+    }
     void previewClosed(){
         preview=null;
         // Applying a wallpaper refreshes the mock separately. Closing a preview keeps its live views.

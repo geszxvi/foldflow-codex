@@ -202,14 +202,26 @@ abstract class LibraryPart extends DiscoverPart {
         LinearLayout c = Glass.card(this);
         c.setPadding(dp(14), dp(10), dp(14), dp(14));
         LinearLayout head = new LinearLayout(this);
+        head.setBaselineAligned(false);
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.setPadding(0, dp(2), 0, dp(2));
         TextView t = Glass.text(this, title, 17, Glass.WHITE, false);
+        t.setIncludeFontPadding(false);
         head.addView(t);
         if (count != null) {
             TextView n = Glass.text(this, count, 14, Glass.TEXT_3, false);
+            n.setIncludeFontPadding(false);
             n.setPadding(dp(8), 0, 0, 0);
             head.addView(n);
+            // Centre actual glyphs, including digits in a smaller font.
+            head.addOnLayoutChangeListener((v,l,top,r,b,ol,ot,or,ob) -> {
+                android.graphics.Rect letters = new android.graphics.Rect();
+                android.graphics.Rect digits = new android.graphics.Rect();
+                t.getPaint().getTextBounds(title,0,title.length(),letters);
+                n.getPaint().getTextBounds(count,0,count.length(),digits);
+                float mid = t.getTop() + t.getBaseline() + letters.exactCenterY();
+                n.setTranslationY(mid - (n.getTop() + n.getBaseline() + digits.exactCenterY()));
+            });
         }
         head.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         if (more != null) {

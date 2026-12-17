@@ -391,7 +391,14 @@ public class SettingsActivity extends SettingsPart {
     }
 
     @Override
+    protected void onDestroy() {
+        releasePreview();
+        super.onDestroy();
+    }
+
+    @Override
     public void onBackPressed() {
+        if (backFromPreview()) return;
         // «Назад» сначала снимает выбор (как в галерее), и только потом уходит со страницы
         if (selecting) { selecting = false; selected.clear(); refreshLibrary(); return; }
         if (sub != null) { closeSub(); return; }
@@ -406,6 +413,7 @@ public class SettingsActivity extends SettingsPart {
     /** Корень с панелью вкладок создаётся один раз — панель живёт между переходами. */
     void ensureRoot() {
         if (root != null && here.equals(builtFor)) return;
+        releasePreview();
         rememberGrid();
         builtFor = here;
         root = Glass.backdrop(this);

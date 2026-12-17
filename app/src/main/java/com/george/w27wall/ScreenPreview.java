@@ -1,7 +1,6 @@
 package com.george.w27wall;
 
 import android.app.Activity;
-import android.app.Dialog;
 import android.content.SharedPreferences;
 import android.view.Gravity;
 import android.view.View;
@@ -19,7 +18,8 @@ final class ScreenPreview {
     private boolean iconsOn;
     private final Boolean darkText;
     private LiveShot current;
-    private Dialog dialog;
+    private PreviewLayer layer;
+    private View tonePanel;
 
     ScreenPreview(Activity activity,Lib.Item item,boolean icons,Boolean dark,String coverUrl,String innerUrl){
         host=activity;
@@ -39,8 +39,13 @@ final class ScreenPreview {
         stopOpening();
         if(current!=null)current.stop();
     }
+    void back(){
+        if(owner==null)host.finish();
+        else if(layer!=null)layer.leave(dismissOpening!=null || tonePanel.getVisibility()==View.VISIBLE);
+    }
     void close(){
-        if(dialog!=null)dialog.dismiss();else host.finish();
+        if(owner==null)host.finish();
+        else if(layer!=null)layer.remove();
     }
 
     final java.util.WeakHashMap<View, Boolean> toolLit = new java.util.WeakHashMap<>();
@@ -111,9 +116,9 @@ final class ScreenPreview {
         return Lib.get(host,id);
     }
 
-    /** Keep the existing dialog, toolbar, draft and tone controls in place. */
+    /** The handset is mounted only for the folding sequence. */
     private void previewOpening(FrameLayout root,View frame,LiveShot shot,String screen,
-                                Lib.Item draft,boolean lock,float[] adjustments,int bottom){
+                                Lib.Item draft,boolean lock,float[] adjustments,int topInset,int bottom){
         if(dismissOpening!=null){stopOpening();return;}
         Lib.Item a=openingItem(Store.COVER,draft,lock),b=openingItem(Store.INNER,draft,lock);
         if(((a==null||a.cover==null)&&coverUrl==null)||((b==null||b.inner==null)&&innerUrl==null)){
@@ -125,8 +130,8 @@ final class ScreenPreview {
         View stage=model.stage;
         float scale=frame.getScaleX();
         int width=root.getWidth()-dp(32);
-        int height=Math.max(2,Math.min(root.getHeight()-dp(90)-bottom,Math.round(width/model.inner.aspect)));
-        int top=dp(90)+(root.getHeight()-dp(90)-bottom-height)/2;
+        int height=Math.max(2,Math.min(root.getHeight()-topInset-bottom,Math.round(width/FoldShell.OPEN_RATIO)));
+        int top=topInset+(root.getHeight()-topInset-bottom-height)/2;
         // Room for perspective outside the flat panel. No rescaling on each frame.
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(width,height+2*dp(12),Gravity.TOP|Gravity.CENTER_HORIZONTAL);
         lp.topMargin=top-dp(12);
@@ -160,20 +165,21 @@ final class ScreenPreview {
         FrameLayout root = new FrameLayout(host);
         root.setBackgroundColor(0xFF000000);
         int W = host.getResources().getDisplayMetrics().widthPixels, H = host.getResources().getDisplayMetrics().heightPixels;
-        int barH = dp(118), topH = dp(90);
+        if(owner!=null){ W=owner.root.getWidth(); H=owner.root.getHeight(); }
+        int topPad = owner==null ? dp(28) : Math.max(dp(28),owner.insetTop+dp(4));
+        int bottomPad = owner==null ? dp(26) : Math.max(dp(26),owner.insetBottom+dp(10));
+        int barH = bottomPad+dp(92), topH = topPad+dp(62);
         float asp = Store.aspect(host, screen);
         int fh = Math.max(2,H - barH - topH), fw = Math.round(fh * asp);
         if (fw > W - dp(32)) { fw = W - dp(32); fh = Math.round(fw / asp); }
 
         // экран в настоящих пропорциях
-        FrameLayout frame = pair ? new FoldShell(host,screen) : new FrameLayout(host);
+        FrameLayout frame = new FrameLayout(host);
+        frame.setBackground(Glass.chrome(host, dp(26), true));
+        frame.setPadding(dp(3), dp(3), dp(3), dp(3));
         LiveShot shot = current = new LiveShot(host);
         shot.setBackgroundColor(0xFF0A0A0C);
-        if(!pair){
-            frame.setBackground(Glass.chrome(host, dp(26), true));
-            frame.setPadding(dp(3), dp(3), dp(3), dp(3));
-            Glass.roundClip(shot, dp(23));
-        }
+        Glass.roundClip(shot, dp(23));
         frame.addView(shot, new FrameLayout.LayoutParams(-1, -1));
         FrameLayout.LayoutParams fl = new FrameLayout.LayoutParams(fw, fh, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         fl.topMargin = topH+Math.max(0,H-barH-topH-fh)/2;
@@ -213,11 +219,9 @@ final class ScreenPreview {
         // верх: закрыть, название экрана, «Рабочий стол / Блокировка»
         LinearLayout top = new LinearLayout(host);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(16), dp(28), dp(16), 0);
+        top.setPadding(dp(16), topPad, dp(16), 0);
         View close = Glass.circle(host, R.drawable.ic_close, 40);
-        close.setOnClickListener(v -> {
-            if (dialog != null) dialog.cancel(); else close();
-        });
+        close.setOnClickListener(v -> back());
         top.addView(close);
         TextView title = Glass.text(host, Store.title(screen), 15, Glass.WHITE, false);
         title.setPadding(dp(12), 0, 0, 0);
@@ -365,7 +369,8 @@ final class ScreenPreview {
         showCur.run();
         FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
         tlp.leftMargin = tlp.rightMargin = dp(12);
-        tlp.bottomMargin = dp(26 + 64 + 12);
+        tonePanel = tone;
+        tlp.bottomMargin = bottomPad + dp(64 + 12);
         tone.setVisibility(View.INVISIBLE);                 // заранее разложена — при открытии не тратим кадр на вёрстку
         tone.setAlpha(0f);
         tone.setElevation(dp(12));
@@ -383,7 +388,7 @@ final class ScreenPreview {
         tip.setElevation(dp(16));
         tip.setAlpha(0f);
         FrameLayout.LayoutParams tipl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        tipl.bottomMargin = dp(26 + 64 + 10);
+        tipl.bottomMargin = bottomPad + dp(64 + 10);
         Runnable hideTip = () -> tip.animate().alpha(0f).translationY(dp(6)).setDuration(200).start();
         int nTools=3+(arrows?2:0)+(pair?1:0)+(extras?1:0);
         int slotW = Math.min(dp(52), (W - dp(36)) / nTools);
@@ -444,7 +449,7 @@ final class ScreenPreview {
         lit.accept(icons, iconsOn);
         lit.accept(toneB, false);                      // «Тон» светится только пока открыта панель
         FrameLayout.LayoutParams bpl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        bpl.bottomMargin = dp(26);
+        bpl.bottomMargin = bottomPad;
         root.addView(bar, bpl);
         root.addView(tip, tipl);
 
@@ -453,7 +458,7 @@ final class ScreenPreview {
             tip.removeCallbacks(hideTip);
             tip.animate().cancel();
             tip.setAlpha(0);
-            previewOpening(root,frame,shot,screen,trial[0],lockView[0],values,barH);
+            previewOpening(root,frame,shot,screen,trial[0],lockView[0],values,topH,barH);
         });
         icons.setOnClickListener(v -> {
             boolean on=iconsOn=!iconsOn;
@@ -549,53 +554,13 @@ final class ScreenPreview {
             });
             return;
         }
-        // Keep Screens visible through the window while the preview fades in.
-        // Prepare the video immediately. Only the chrome follows the content.
-        android.graphics.drawable.ColorDrawable shade=new android.graphics.drawable.ColorDrawable(0xff000000);
-        shade.setAlpha(0);
-        root.setBackground(shade);
-        frame.setAlpha(.01f);
-        top.setAlpha(0); bar.setAlpha(0);
-        top.setTranslationY(-dp(6)); bar.setTranslationY(dp(12));
-        android.animation.ObjectAnimator dim=android.animation.ObjectAnimator.ofInt(shade,"alpha",0,255);
-        android.view.animation.PathInterpolator ease=new android.view.animation.PathInterpolator(.32f,0,.18f,1);
-        dim.setInterpolator(ease);
-        dim.setDuration(270);
-        Dialog d=dialog=new Dialog(host,android.R.style.Theme_Translucent_NoTitleBar_Fullscreen){
-            boolean leaving;
-            @Override public void cancel(){
-                if(leaving)return;
-                leaving=true;
-                if(!root.isAttachedToWindow() || host.isFinishing()){dismiss();return;}
-                dim.cancel();
-                frame.animate().cancel(); top.animate().cancel(); bar.animate().cancel();
-                root.animate().alpha(0).setDuration(210).setInterpolator(ease).withEndAction(this::dismiss).start();
-            }
-            @Override public boolean dispatchTouchEvent(android.view.MotionEvent e){
-                return leaving || super.dispatchTouchEvent(e);
-            }
-        };
-        d.setContentView(root);
-        android.view.Window window=d.getWindow();
-        if(window!=null){
-            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
-            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            window.setLayout(-1,-1);
-            window.setWindowAnimations(0);
-        }
-        d.setOnDismissListener(x->{
-            dim.cancel(); root.animate().cancel();
-            pause();dialog=null;owner.previewClosed();
-        });
-        root.addOnLayoutChangeListener(new View.OnLayoutChangeListener(){
-            @Override public void onLayoutChange(View v,int l,int t,int r,int b,int ol,int ot,int or,int ob){
-                root.removeOnLayoutChangeListener(this);
-                dim.start();
-                frame.animate().alpha(1).setDuration(310).setInterpolator(ease).start();
-                top.animate().alpha(1).translationY(0).setStartDelay(55).setDuration(270).setInterpolator(ease).start();
-                bar.animate().alpha(1).translationY(0).setStartDelay(75).setDuration(285).setInterpolator(ease).start();
-            }
-        });
-        d.show();
+        layer = new PreviewLayer(owner,root,frame,top,bar,screen,()->{
+            tip.removeCallbacks(hideTip);
+            if(toneAnim[0]!=null)toneAnim[0].cancel();
+            pause();
+            layer=null;
+            owner.previewClosed();
+        },this::back);
+        layer.present();
     }
 }

@@ -250,8 +250,8 @@ abstract class DiscoverPart extends ScreensPart {
     View dailyCard() {
         boolean innerHere = Store.INNER.equals(here);
         LinearLayout c = Glass.card(this);
-        c.setPadding(dp(1),0,dp(1),dp(1));
-        Glass.roundClip(c,dp(26));
+        int inset = dp(12);
+        c.setPadding(inset,0,inset,inset);
         int today = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR);
         // ↻ сдвигает подборку: другой источник и другой выбор, до конца дня
         int shift = prefs.getInt("daily_shift_" + today, 0);
@@ -263,7 +263,7 @@ abstract class DiscoverPart extends ScreensPart {
 
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(16),dp(4),dp(16),dp(4));
+        head.setPadding(dp(4),dp(4),dp(4),dp(4));
         TextView k = Glass.text(this, L.t("Подборка дня"), 17, Glass.WHITE, false);
         head.addView(k, new LinearLayout.LayoutParams(0, -2, 1f));
         // маленькая ↻ слева от названия источника — следующая подборка
@@ -298,10 +298,12 @@ abstract class DiscoverPart extends ScreensPart {
         c.addView(head);
 
         int side = dp(innerHere ? 48 : 20);
-        int pw = getResources().getDisplayMetrics().widthPixels - 2 * side;
+        int pw = getResources().getDisplayMetrics().widthPixels - 2 * (side + inset);
         int ph = Math.min(Math.round(pw * .52f),dp(innerHere?260:212));
         FrameLayout pv = new FrameLayout(this);
         pv.setBackgroundColor(0xFF0D0E11);
+        // Keep the photo, scrim and controls inside one rounded viewport.
+        Glass.roundClip(pv,dp(16));
         android.widget.ImageView img = new android.widget.ImageView(this);
         img.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
         pv.addView(img, new FrameLayout.LayoutParams(-1, -1));

@@ -68,12 +68,29 @@ final class FoldPlayer {
         stage.postDelayed(()->{if(request==epoch&&resumed)onEnd.run();},160);
     }
 
+    /** Side of the rotating half, in normalised coordinates. */
+    private static final class Edge {
+        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        final Shader finish=new LinearGradient(0,0,1,0,
+                new int[]{0xff303641,0xffd5dae2,0xff828b98,0xff595e69,0xffb5bbc5,0xff353943},
+                new float[]{0,.11f,.22f,.75f,.91f,1}, Shader.TileMode.CLAMP);
+        void draw(Canvas c) {
+            paint.setShader(finish);
+            c.drawRoundRect(0,.003f,1,.997f,.35f,.012f,paint);
+            paint.setShader(null);
+            paint.setColor(0x9a252731);
+            c.drawRect(0,.104f,1,.109f,paint);
+            c.drawRect(0,.903f,1,.908f,paint);
+        }
+    }
+
     // The camera is fixed at the hinge. Only the front leaf turns.
     // Clip a single live inner display twice so both leaves always show the same frame.
     final class Stage extends FrameLayout {
         final android.view.animation.PathInterpolator outE=new android.view.animation.PathInterpolator(.2f,0,0,1);
         final android.view.animation.PathInterpolator inOut=new android.view.animation.PathInterpolator(.45f,0,.15f,1);
         final float[] projection=new float[9];
+        final Edge edge=new Edge();
         final Matrix leafTransform=new Matrix();
         final android.graphics.drawable.GradientDrawable crease=gradient(0x00000000,0x64000000,0x18ffffff,0x00ffffff);
         final android.graphics.drawable.GradientDrawable glint=gradient(0x00ffffff,0x30ffffff,0x00ffffff);
@@ -130,12 +147,11 @@ final class FoldPlayer {
         @Override protected void onMeasure(int ws,int hs){
             int w=MeasureSpec.getSize(ws),h=MeasureSpec.getSize(hs);
             setMeasuredDimension(w,h);
-            float ratio=inner.aspect;
+            float ratio=FoldShell.OPEN_RATIO;
             int height=Math.max(2,Math.min(h-2*dp(12),Math.round(w/ratio)));
             for(int i=0;i<getChildCount();i++){
                 Panel p=(Panel)getChildAt(i);
-                int pw=Math.round(height*p.aspect);
-                if(p==cover)pw=(Math.round(height*ratio)+1)/2;
+                int pw=Math.round(height*(p==cover?FoldShell.CLOSED_RATIO:FoldShell.OPEN_RATIO));
                 p.measure(MeasureSpec.makeMeasureSpec(Math.max(2,pw),MeasureSpec.EXACTLY),
                         MeasureSpec.makeMeasureSpec(height,MeasureSpec.EXACTLY));
             }
@@ -176,8 +192,12 @@ final class FoldPlayer {
             int w=inner.getWidth(),h=inner.getHeight(),half=w/2;
             float p=open,b=arrival;
             float angle=(float)Math.PI*p;
-            // Keep the silhouette centred as the left edge passes the hinge.
-            float exposed=Math.max(0,-(float)Math.cos(angle));
+            float cos=(float)Math.cos(angle);
+            float sin=(float)Math.sin(angle);
+            float depth=h*FoldShell.LEAF_DEPTH*sin;
+            float overhang=cover.getWidth()-(w-half);
+            float exposed=Math.max(0,-cos)*half + Math.max(0,cos)*overhang + depth;
+            float hinge=(getWidth()-(w-half)+exposed)*.5f;
             float hinge=(getWidth()-(w-half)+half*exposed)*.5f;
             c.save();
             if(b<1)c.saveLayerAlpha(0,0,getWidth(),getHeight(),(int)(255*b));
@@ -190,9 +210,9 @@ final class FoldPlayer {
             c.save();
             boolean front=p<.5f;
             rotateLeaf(angle,front?w-half:half,h,front);
-            c.translate(half,h*.5f);
+            c.translate(half-(front?depth:0),h*.5f);
             c.concat(leafTransform);
-            c.translate(front?0:-half,-h*.5f);
+            c.translate(front?-overhang:-half,-h*.5f);
             if(front){
                 drawChild(c,cover,getDrawingTime());
                 c.clipPath(cover.shell);
@@ -206,6 +226,17 @@ final class FoldPlayer {
                 c.drawARGB((int)(255*.75f*(1-q)),0,0,0);
             }
             c.restore();
+            // The moving leaf has a real edge even when viewed exactly side-on.
+            if(depth>.25f){
+                float perspective=Math.min(.018f,dp(16)/(float)h)*sin;
+                float tip=half+cos*(front?w-half:half)/(1-perspective);
+                float rise=h*.5f*perspective/(1-perspective);
+                c.save();
+                c.translate(tip-depth,-rise);
+                c.scale(depth,h+2*rise);
+                edge.draw(c);
+                c.restore();
+            }
             if(!front){
                 crease.setAlpha((int)(255*(1-seg(p,.55f,1))));
                 crease.draw(c);
@@ -218,7 +249,6 @@ final class FoldPlayer {
     final class Panel extends FoldShell implements TextureView.SurfaceTextureListener {
         final String role,url;
         final Lib.Item item;
-        final float aspect;
         final TextureView video;
         final FrameLayout content;
         final ImageView poster;
@@ -276,7 +306,6 @@ final class FoldPlayer {
         Panel(String role,Lib.Item item,String url){
             super(host,role);
             this.role=role;this.item=item;this.url=url;
-            aspect=Store.aspect(getContext(),role);
             slot=item==null?null:item.slot(role);
             FrameLayout glass=new FrameLayout(getContext());glass.setBackgroundColor(Color.BLACK);
             addView(glass,new LayoutParams(-1,-1));
