@@ -165,7 +165,7 @@ final class ScreenPreview {
         };
         model.onEnd=()->{
             frame.animate().alpha(1).setDuration(300).start();
-            stage.animate().alpha(0).setDuration(300).withEndAction(this::stopOpening).start();
+            model.fadeOut(this::stopOpening);
         };
         model.play();
     }

@@ -136,6 +136,15 @@ public class DiagActivity extends Activity {
                     12, Glass.TEXT_2,false);
             modelHint.setPadding(0,Glass.dp(this,6),0,0);
             model.addView(modelHint);
+            String[] timing=p.getString(FoldGL.LAST,"").split(",");
+            if(timing.length==4){
+                String stats=ru
+                        ? "Последнее раскрытие · отправка кадров\n"+timing[0]+" кадр/с · наибольший интервал "+timing[1]+" мс\n"+
+                          "Подготовка до "+timing[2]+" мс · отправка до "+timing[3]+" мс"
+                        : "Last unfold · frame submission\n"+timing[0]+" fps · longest gap "+timing[1]+" ms\n"+
+                          "Preparation up to "+timing[2]+" ms · swap up to "+timing[3]+" ms";
+                model.addView(Glass.text(this,stats,13,Glass.WHITE,false));
+            }
             col.addView(model,lp(14));
         }
 

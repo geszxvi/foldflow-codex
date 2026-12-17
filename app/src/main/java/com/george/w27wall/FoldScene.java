@@ -81,7 +81,10 @@ final class FoldScene {
                     rgb=texture2D(movie,st).rgb;
                 }else rgb=texture2D(still,q).rgb;
                 vec4 ui=texture2D(overlay,uv);
-                color=adjustImage(rgb)*(1.-ui.a)+ui.rgb;
+                #ifdef ADJUST_TONE
+                rgb=adjustImage(rgb);
+                #endif
+                color=rgb*(1.-ui.a)+ui.rgb;
                 float d=length((uv-lens)*mm);
                 color=mix(vec3(.012,.017,.024),color,smoothstep(1.34,1.57,d));
                 color+=vec3(.08,.095,.135)*smoothstep(1.,1.26,d)*(1.-smoothstep(1.27,1.54,d));
@@ -149,7 +152,7 @@ final class FoldScene {
     final Feed cover,inner;
     FoldScene(Handler handler,Runnable redraw,float[] adjustments){
         compile(GL_VERTEX_SHADER,VERT);
-        compile(GL_FRAGMENT_SHADER,FRAG);
+        compile(GL_FRAGMENT_SHADER,Store.adjusted(adjustments)?"#define ADJUST_TONE 1\n"+FRAG:FRAG);
         glBindAttribLocation(program,0,"position");glBindAttribLocation(program,1,"normal");
         glBindAttribLocation(program,2,"coord");glBindAttribLocation(program,3,"material");
         glLinkProgram(program);
@@ -165,7 +168,7 @@ final class FoldScene {
         uploadGeometry(base,lid,outside,left,right);
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LEQUAL);
-        glClearColor(0,0,0,0);
+        glClearColor(0,0,0,1);
         cover=new Feed(handler,redraw);inner=new Feed(handler,redraw);
     }
     private int loc(String name){return glGetUniformLocation(program,name);}

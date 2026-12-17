@@ -87,6 +87,25 @@ final class FoldPlayer {
         stage.cancel();
         cover.reset();inner.reset();
     }
+    void fadeOut(Runnable done){
+        if(gl==null){
+            stage.animate().alpha(0).setDuration(300).withEndAction(done).start();
+            return;
+        }
+        // SurfaceView owns a separate layer. Drive its own alpha instead of a parent layer.
+        stage.cancel();
+        ValueAnimator fade=stage.animation=ValueAnimator.ofFloat(1,0);
+        fade.setDuration(300);
+        fade.addUpdateListener(a->gl.setAlpha((float)a.getAnimatedValue()));
+        fade.addListener(new android.animation.AnimatorListenerAdapter(){
+            @Override public void onAnimationEnd(android.animation.Animator a){
+                stage.animation=null;
+                done.run();
+            }
+        });
+        fade.start();
+    }
+
     private void advance(){
         if(!resumed||active==null||active.started||!active.ready||active.failed)return;
         if(active!=cover||inner.failed||stage.entering)return;
@@ -134,7 +153,7 @@ final class FoldPlayer {
         }
         private float seg(float t,float a,float b){return Math.max(0,Math.min(1,(t-a)/(b-a)));}
         void cancel(){
-            if(animation!=null){animation.removeAllUpdateListeners();animation.cancel();animation=null;}
+            if(animation!=null){animation.removeAllListeners();animation.removeAllUpdateListeners();animation.cancel();animation=null;}
         }
         void reset(){
             entering=arrived=opening=false;

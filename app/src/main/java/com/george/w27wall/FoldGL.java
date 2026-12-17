@@ -2,7 +2,7 @@ package com.george.w27wall;
 
 import android.content.Context;
 import android.graphics.Bitmap;
-import android.graphics.SurfaceTexture;
+import android.graphics.PixelFormat;
 import android.opengl.EGLConfig;
 import android.opengl.EGLContext;
 import android.opengl.EGLDisplay;
@@ -11,12 +11,14 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.view.Surface;
-import android.view.TextureView;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.view.Choreographer;
 import static android.opengl.EGL14.*;
 
-/** One EGL context per folding preview. TextureView keeps the preview controls above the scene. */
-final class FoldGL extends TextureView implements TextureView.SurfaceTextureListener {
+/** Present the animated handset directly, below the normal preview controls. */
+final class FoldGL extends SurfaceView implements SurfaceHolder.Callback {
+    static final String LAST="diag_fold_frames";
     static final String ENABLED="diag_fold_gl";
     // Samsung regional model IDs. A Fold8, Flip or a similar display ratio isn't sufficient.
     static boolean supported(){
@@ -43,7 +45,7 @@ final class FoldGL extends TextureView implements TextureView.SurfaceTextureList
     private final Listener listener;
     private final float[] adjustments;
     private final Handler ui=new Handler(Looper.getMainLooper());
-    private final HandlerThread thread=new HandlerThread("Fold preview GL");
+    private final HandlerThread thread=new HandlerThread("Fold preview GL",android.os.Process.THREAD_PRIORITY_DISPLAY);
     private Handler gpu;
     // Only the EGL looper owns the clock and pending frame. A decoder notification
     // invalidates its texture, it never submits a second pose for the same refresh.
@@ -59,15 +61,17 @@ final class FoldGL extends TextureView implements TextureView.SurfaceTextureList
     private EGLDisplay display=EGL_NO_DISPLAY;
     private EGLContext context=EGL_NO_CONTEXT;
     private EGLSurface window=EGL_NO_SURFACE;
-    private Surface target;
+    private final Object surfaceUse=new Object();
+    private long firstSwap,lastSwap,longestGap,slowestSwap,slowestDraw;
+    private int intervals;
     private FoldScene scene;
 
     FoldGL(Context c,float[] adjustments,Listener listener){
         super(c);
         this.listener=listener;this.adjustments=adjustments;
         inset=Glass.dp(c,12);
-        setOpaque(false);
-        setSurfaceTextureListener(this);
+        getHolder().setFormat(PixelFormat.RGBA_8888);
+        getHolder().addCallback(this);
     }
 
     private void runOnGL(Runnable task){
@@ -85,9 +89,16 @@ final class FoldGL extends TextureView implements TextureView.SurfaceTextureList
         ui.post(()->{if(!closed)listener.unavailable();});
     }
 
-    @Override public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){
+    @Override public void surfaceCreated(SurfaceHolder holder){
         if(closed)return;
-        width=w;height=h;
+        Surface target=holder.getSurface();
+        width=holder.getSurfaceFrame().width();
+        height=holder.getSurfaceFrame().height();
+        // Request a seamless high refresh rate early, while the cover is still preparing.
+        // Android retains control of power limits and the actual display mode.
+        try{
+            target.setFrameRate(120f,Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+        }catch(IllegalArgumentException | IllegalStateException ignored){}
         thread.start();gpu=new Handler(thread.getLooper());
         runOnGL(()->{
             clock=Choreographer.getInstance();
@@ -100,10 +111,16 @@ final class FoldGL extends TextureView implements TextureView.SurfaceTextureList
             int[] n=new int[1];
             if(!eglChooseConfig(display,attrs,0,configs,0,1,n,0)||n[0]<1)throw new IllegalStateException("EGL config");
             context=eglCreateContext(display,configs[0],EGL_NO_CONTEXT,new int[]{EGL_CONTEXT_CLIENT_VERSION,2,EGL_NONE},0);
-            target=new Surface(t);
-            window=eglCreateWindowSurface(display,configs[0],target,new int[]{EGL_NONE},0);
-            if(context==EGL_NO_CONTEXT||window==EGL_NO_SURFACE||!eglMakeCurrent(display,window,window,context))
-                throw new IllegalStateException("EGL window");
+            synchronized(surfaceUse){
+                if(closed)return;
+                window=eglCreateWindowSurface(display,configs[0],target,new int[]{EGL_NONE},0);
+                if(context==EGL_NO_CONTEXT||window==EGL_NO_SURFACE||!eglMakeCurrent(display,window,window,context))
+                    throw new IllegalStateException("EGL window");
+                // Submit a black frame immediately, before the streams start producing data.
+                android.opengl.GLES20.glClearColor(0,0,0,1);
+                android.opengl.GLES20.glClear(android.opengl.GLES20.GL_COLOR_BUFFER_BIT);
+                if(!eglSwapBuffers(display,window))throw new IllegalStateException("EGL init");
+            }
             scene=new FoldScene(gpu,this::redraw,adjustments);
             ui.post(()->{
                 if(!closed&&!failed)listener.outputs(scene.cover.output,scene.inner.output);
@@ -144,37 +161,58 @@ final class FoldGL extends TextureView implements TextureView.SurfaceTextureList
             if(turning){
                 if(startNanos<0)startNanos=frameNanos;
                 double t=durationNanos<=0 ? 1 : Math.min(1,(frameNanos-startNanos)/(double)durationNanos);
-                // Smooth angular acceleration, with no speed jump at the edge-on view.
-                open=(float)(.5-.5*Math.cos(Math.PI*t));
+                // Ease into a nearly constant angular speed. The projected edge already
+                // accelerates as it approaches side-on, so avoid a second speed peak.
+                double ramp=.14;
+                double u=Math.min(t,1-t);
+                double a=(u<ramp ? .5*(u-ramp/Math.PI*Math.sin(Math.PI*u/ramp))
+                        : u-.5*ramp)/(1-ramp);
+                open=(float)(t<.5?a:1-a);
+                if(open<1)redraw();  // request the next vsync before the driver can block
                 if(!innerSent && open>=.15f){
                     innerSent=true;
                     ui.post(()->{if(!closed&&!failed)listener.startInner();});
                 }
             }
-            scene.render(width,height,inset,open);
-            if(!eglSwapBuffers(display,window))throw new IllegalStateException("EGL swap");
+            long begin=System.nanoTime(),beforeSwap;
+            synchronized(surfaceUse){
+                if(closed)return;
+                scene.render(width,height,inset,open);
+                beforeSwap=System.nanoTime();
+                if(!eglSwapBuffers(display,window))throw new IllegalStateException("EGL swap");
+            }
+            if(!reported){
+                reported=true;
+                ui.post(()->{if(!closed&&!failed)listener.firstFrame();});
+            }
             if(turning){
-                if(open<1)redraw();
-                else{
+                long now=System.nanoTime();
+                if(lastSwap!=0){
+                    longestGap=Math.max(longestGap,now-lastSwap);
+                    intervals++;
+                }else firstSwap=now;
+                lastSwap=now;
+                slowestSwap=Math.max(slowestSwap,now-beforeSwap);
+                slowestDraw=Math.max(slowestDraw,beforeSwap-begin);
+                if(open>=1){
                     turning=false;
                     ui.post(()->{if(!closed&&!failed)listener.unfolded();});
+                    if(intervals>0 && lastSwap>firstSwap){
+                        String report=Math.round(intervals*1e9/(lastSwap-firstSwap))+","+
+                                Math.round(longestGap/1e6)+","+Math.round(slowestDraw/1e6)+","+Math.round(slowestSwap/1e6);
+                        Store.prefs(getContext()).edit().putString(LAST,report).apply();
+                    }
                 }
             }
         }catch(RuntimeException | OutOfMemoryError error){fail(error);}
     }
-    @Override public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){
+    @Override public void surfaceChanged(SurfaceHolder holder,int format,int w,int h){
         width=w;height=h;
         runOnGL(this::redraw);
     }
-    @Override public void onSurfaceTextureUpdated(SurfaceTexture t){
-        if(!reported&&!closed&&!failed){
-            reported=true;
-            listener.firstFrame();
-        }
-    }
-    @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture t){
-        closed=true;
-        if(gpu==null)return true;
+    @Override public void surfaceDestroyed(SurfaceHolder holder){
+        synchronized(surfaceUse){closed=true;}
+        if(gpu==null)return;
         // Decoder releases were enqueued by FoldPlayer.pause() before removal.
         UnfoldWallpaperService.media().post(()->gpu.post(()->{
             try{
@@ -188,11 +226,8 @@ final class FoldGL extends TextureView implements TextureView.SurfaceTextureList
                     eglReleaseThread();
                 }
             }finally{
-                if(target!=null)target.release();
-                t.release();
                 thread.quitSafely();
             }
         }));
-        return false;
     }
 }
