@@ -13,60 +13,44 @@ final class FoldPlayer {
     final Activity host;
     final Stage stage;
     final Panel cover,inner;
-    final boolean fold,embedded;
     final float[] adjustments;
     final PhoneUi.Status status;
     final LiveShot original;
     String originalRole;
     Panel active;
-    boolean sequence,resumed;
+    boolean resumed;
     private boolean coverDone,innerDone;
     private int epoch;
     int overlay;
     Runnable onEnter=()->{},onEnd=()->{},onError=()->{};
-    interface Progress { void set(float p); }
-    Progress onProgress=p->{};
-
     FoldPlayer(Activity host,Lib.Item a,Lib.Item b,String u,String v,
                float[] adjustments,int overlay,LiveShot original){
         this.host=host;this.overlay=overlay;this.original=original;
-        this.adjustments=adjustments;embedded=original!=null;
+        this.adjustments=adjustments;
         status=PhoneUi.Status.get(host);
-        boolean hasA=a!=null||u!=null;
-        fold=Store.foldable(host)&&hasA&&(b!=null||v!=null);
         stage=new Stage();
-        cover=hasA?new Panel(Store.COVER,a,u):null;
-        inner=fold||!hasA?new Panel(Store.INNER,b,v):null;
-        if(cover!=null)stage.addView(cover);
-        if(inner!=null)stage.addView(inner);
-        active=hasA?cover:inner;
+        cover=new Panel(Store.COVER,a,u);
+        inner=new Panel(Store.INNER,b,v);
+        stage.addView(cover);stage.addView(inner);
+        active=cover;
     }
 
     private int dp(int n){return Glass.dp(host,n);}
-    void play(boolean inside,boolean both){
+    void play(){
         pause();
         resumed=true;
-        sequence=both&&fold;
         coverDone=innerDone=false;
-        active=cover==null||inside&&inner!=null&&!sequence?inner:cover;
+        active=cover;
         stage.reset();
-        active.prepare();
-        if(sequence)inner.prepare();
+        cover.prepare();inner.prepare();
     }
     void pause(){
         resumed=false;++epoch;
         stage.cancel();
-        if(cover!=null)cover.reset();
-        if(inner!=null)inner.reset();
-    }
-    void cycleUi(){
-        overlay=(overlay+1)%3;
-        if(cover!=null)cover.ui.invalidate();
-        if(inner!=null)inner.ui.invalidate();
+        cover.reset();inner.reset();
     }
     private void advance(){
         if(!resumed||active==null||active.started||!active.ready||active.failed)return;
-        if(!sequence){active.start();return;}
         if(active!=cover||inner.failed||stage.entering)return;
         if(!inner.ready){cover.message.setText(L.t("Загружаем…"));return;}
         cover.message.setText("");
@@ -74,7 +58,7 @@ final class FoldPlayer {
         stage.enter();
     }
     private void completed(Panel p){
-        if(!resumed||p!=active||!sequence)return;
+        if(!resumed||p!=active)return;
         if(p==cover){coverDone=true;stage.openWhenReady();}
         else{innerDone=true;finishWhenReady();}
     }
@@ -84,14 +68,13 @@ final class FoldPlayer {
         stage.postDelayed(()->{if(request==epoch&&resumed)onEnd.run();},160);
     }
 
-    // Same entrance, camera distances, hinge and easing as the original 13.0 model.
+    // The camera is fixed at the hinge. Only the front leaf turns.
     // Clip a single live inner display twice so both leaves always show the same frame.
     final class Stage extends FrameLayout {
-        final View phone=new View(host),body=new View(host),left=new View(host);
         final android.view.animation.PathInterpolator outE=new android.view.animation.PathInterpolator(.2f,0,0,1);
         final android.view.animation.PathInterpolator inOut=new android.view.animation.PathInterpolator(.45f,0,.15f,1);
         final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        final RectF projected=new RectF(),leaf=new RectF();
+        final float[] projection=new float[9];
         final Matrix leafTransform=new Matrix();
         final Path coverOutline=new Path();
         final android.graphics.drawable.GradientDrawable spine=gradient(0xff3a3a3e,0xffe6e6ea,0xff6e6e73);
@@ -101,8 +84,6 @@ final class FoldPlayer {
         boolean entering,arrived,opening;
         Stage(){
             super(host);
-            float d=getResources().getDisplayMetrics().density;
-            phone.setCameraDistance(9000*d);left.setCameraDistance(7000*d);body.setCameraDistance(7000*d);
             spine.setCornerRadius(dp(3));
             setClipChildren(false);
         }
@@ -117,7 +98,6 @@ final class FoldPlayer {
         void reset(){
             entering=arrived=opening=false;
             time=arrival=0;open=active==inner?1:0;
-            onProgress.set(open);
             requestLayout();invalidate();
         }
         private void animateTime(int from,int to){
@@ -129,7 +109,6 @@ final class FoldPlayer {
                 time=(float)x.getAnimatedValue();
                 arrival=outE.getInterpolation(seg(time,150,700));
                 open=inOut.getInterpolation(seg(time,850,2150));
-                if(opening)onProgress.set(open);
                 invalidate();
                 if(!opening){
                     if(time>=380&&!cover.started)cover.start();
@@ -154,12 +133,12 @@ final class FoldPlayer {
         @Override protected void onMeasure(int ws,int hs){
             int w=MeasureSpec.getSize(ws),h=MeasureSpec.getSize(hs);
             setMeasuredDimension(w,h);
-            float ratio=sequence?inner.aspect:active.aspect;
-            int height=Math.max(2,Math.min(h-(embedded?0:dp(24)),Math.round((w-(embedded?0:dp(6)))/ratio)));
+            float ratio=inner.aspect;
+            int height=Math.max(2,Math.min(h-2*dp(12),Math.round(w/ratio)));
             for(int i=0;i<getChildCount();i++){
                 Panel p=(Panel)getChildAt(i);
                 int pw=Math.round(height*p.aspect);
-                if(sequence&&p==cover)pw=(Math.round(height*ratio)+1)/2;
+                if(p==cover)pw=(Math.round(height*ratio)+1)/2;
                 p.measure(MeasureSpec.makeMeasureSpec(Math.max(2,pw),MeasureSpec.EXACTLY),
                         MeasureSpec.makeMeasureSpec(height,MeasureSpec.EXACTLY));
             }
@@ -168,11 +147,7 @@ final class FoldPlayer {
             for(int i=0;i<getChildCount();i++){
                 View v=getChildAt(i);v.layout(0,0,v.getMeasuredWidth(),v.getMeasuredHeight());
             }
-            if(!fold)return;
             int w=inner.getWidth(),h=inner.getHeight(),half=w/2;
-            phone.layout(0,0,w,h);body.layout(0,0,w-half,h);left.layout(0,0,half,h);
-            phone.setPivotX(w/2f);phone.setPivotY(h/2f);
-            left.setPivotX(half);left.setPivotY(h/2f);body.setPivotX(0);body.setPivotY(h/2f);
             spine.setBounds(half-dp(4),dp(18),half+dp(1),h-dp(18));
             glint.setBounds(0,0,half/2,h);
             coverOutline.rewind();
@@ -182,67 +157,47 @@ final class FoldPlayer {
             c.save();c.translate((getWidth()-p.getWidth())*.5f,(getHeight()-p.getHeight())*.5f);
             drawChild(c,p,getDrawingTime());c.restore();
         }
-        // Project both leaves, including their near edges, into stage coordinates.
-        // Leave headroom for the perspective turn and return to 1:1 when flat.
-        private float fit(int w,int h,int half,float p){
-            projected.set(half,0,w,h);
-            phone.getMatrix().mapRect(projected);
-            leafTransform.set(phone.getMatrix());
-            if(p<.5f){
-                body.setRotationY(-180*p);
-                leafTransform.preTranslate(half,0);
-                leafTransform.preConcat(body.getMatrix());
-                leaf.set(0,0,w-half,h);
-            }else{
-                left.setRotationY(180*(1-p));
-                leafTransform.preConcat(left.getMatrix());
-                leaf.set(0,0,half,h);
-            }
-            leafTransform.mapRect(leaf);
-            projected.union(leaf);
-            float extentX=Math.max(w-2*projected.left,2*projected.right-w);
-            float extentY=Math.max(h-2*projected.top,2*projected.bottom-h);
-            float room=1-p;
-            float limit=Math.min((getWidth()-dp(6)*room)/Math.max(1,extentX),
-                    (getHeight()-dp(12)*room)/Math.max(1,extentY));
-            float scale=Math.min(1,getHeight()/(h*(1+.12f*room)));
-            return Math.max(.01f,Math.min(scale,limit));
+        // Perspective about a vertical hinge, with a fixed eye distance. The hinge
+        // and back panel remain full height, including the first and last frame.
+        private void rotateLeaf(float angle,int span,int h,boolean front){
+            float cos=Math.abs((float)Math.cos(angle));
+            float depth=Math.min(.018f,dp(16)/(float)h)*(float)Math.sin(angle);
+            float k=(front?-depth:depth)/Math.max(1,span);
+            projection[0]=cos;projection[1]=0;projection[2]=0;
+            projection[3]=0;projection[4]=1;projection[5]=0;
+            projection[6]=k;projection[7]=0;projection[8]=1;
+            leafTransform.setValues(projection);
         }
         @Override protected void dispatchDraw(Canvas c){
             if(active==null)return;
-            if(!sequence){drawPanel(c,active);return;}
             if(!entering){
                 // TextureView creates its surface only on the first hardware draw.
                 c.saveLayerAlpha(0,0,getWidth(),getHeight(),1);
                 drawPanel(c,inner);drawPanel(c,cover);c.restore();
-                if(!embedded&&!cover.failed&&!inner.failed){
-                    paint.setTextSize(13*getResources().getDisplayMetrics().scaledDensity);
-                    paint.setTextAlign(Paint.Align.CENTER);paint.setColor(Glass.TEXT_2);
-                    c.drawText(L.t("Загружаем…"),getWidth()*.5f,getHeight()*.5f,paint);
-                }
                 return;
             }
             if(open>=1){drawPanel(c,inner);return;}
             int w=inner.getWidth(),h=inner.getHeight(),half=w/2;
             float p=open,b=arrival;
+            float angle=(float)Math.PI*p;
+            // Keep the silhouette centred as the left edge passes the hinge.
+            float exposed=Math.max(0,-(float)Math.cos(angle));
+            float hinge=(getWidth()-(w-half)+half*exposed)*.5f;
             c.save();
-
-            phone.setScaleX(.86f+.14f*b);phone.setScaleY(.86f+.14f*b);
-            phone.setTranslationX(-half/2f*(1-p));phone.setTranslationY(dp(30)*(1-b));
-            phone.setRotationY((-26+12*b)*(1-p));
-            float fit=fit(w,h,half,p);
             if(b<1)c.saveLayerAlpha(0,0,getWidth(),getHeight(),(int)(255*b));
-            c.scale(fit,fit,getWidth()*.5f,getHeight()*.5f);
-            c.translate((getWidth()-w)*.5f,(getHeight()-h)*.5f);
-            c.concat(phone.getMatrix());
+            c.translate(hinge-half,(getHeight()-h)*.5f);
             if(p>0){
                 c.save();c.clipRect(half,0,w,h);
                 drawChild(c,inner,getDrawingTime());
                 c.drawARGB((int)(255*.92f*(1-seg(p,.15f,.95f))),0,0,0);c.restore();
             }
             c.save();
-            if(p<.5f){
-                c.translate(half,0);c.concat(body.getMatrix());
+            boolean front=p<.5f;
+            rotateLeaf(angle,front?w-half:half,h,front);
+            c.translate(half,h*.5f);
+            c.concat(leafTransform);
+            c.translate(front?0:-half,-h*.5f);
+            if(front){
                 c.clipPath(coverOutline);
                 drawChild(c,cover,getDrawingTime());
                 paint.setColor(0x33ffffff);
@@ -255,7 +210,6 @@ final class FoldPlayer {
                 }
             }else{
                 float q=(p-.5f)*2;
-                c.concat(left.getMatrix());
                 c.clipRect(0,0,half,h);drawChild(c,inner,getDrawingTime());
                 c.drawARGB((int)(255*.75f*(1-q)),0,0,0);
             }
@@ -458,7 +412,7 @@ final class FoldPlayer {
         public boolean onSurfaceTextureDestroyed(SurfaceTexture t){
             boolean again=wanted;
             reset();surfaceRelease(t);
-            if(again&&resumed)stage.post(()->{if(resumed&&run==-1)play(active==inner,sequence);});
+            if(again&&resumed)stage.post(()->{if(resumed&&run==-1)play();});
             return false;
         }
         void surfaceRelease(SurfaceTexture t){

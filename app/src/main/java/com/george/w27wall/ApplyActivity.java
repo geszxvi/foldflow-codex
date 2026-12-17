@@ -154,11 +154,10 @@ public class ApplyActivity extends Activity {
                 acts.setIcon(favI[0], item.fav ? R.drawable.ic_heart_on : R.drawable.ic_heart);
             });
             acts.add(R.drawable.ic_edit, L.t("Переименовать"), () -> rename(ttl));
-            acts.add(R.drawable.ic_play, L.t("Предпросмотр"), () -> {
-                stopPreview();startActivity(Lib.preview(this,item).putExtra("sequence",Store.foldable(this)).putExtra("icons",showIcons));
-            });
+            addPreview(acts);
             acts.add(R.drawable.ic_share, L.t("Поделиться"), () -> Share.pair(this, item));
         }
+        if(fresh)addPreview(acts);
         if (item.base.video() && Store.foldable(this) && !"collection".equals(item.tag) && !"studio".equals(item.tag))
             acts.add(R.drawable.ic_swap, L.t("Пара-продолжение"), this::makeContinuation);
         if (!fresh) acts.add(R.drawable.ic_trash, L.t("Удалить"), () -> Glass.sheet(this, L.t("Удалить «") + item.shown(this) + "»?", null,
@@ -191,7 +190,7 @@ public class ApplyActivity extends Activity {
         String hereS = Store.screenFor(getDisplay());
         int only = Store.INNER.equals(hereS) ? 1 : 0;
         if (single) { on[0] = only == 0; on[1] = only == 1; }
-        int reserve = Glass.dp(this, item.cover!=null&&item.cover.video()?136:90)                                   // системные панели
+        int reserve = Glass.dp(this, 90)                                   // системные панели
                 + Glass.dp(this, 12 + 52)                                  // шапка
                 + (narrow ? Glass.dp(this, 10 + 44) : 0)                   // название строкой ниже
                 + Glass.dp(this, 14 + 26)                                  // подписи экранов
@@ -360,18 +359,18 @@ public class ApplyActivity extends Activity {
         LinearLayout go = Glass.orbPill(this, R.drawable.ic_check, L.t("Применить"), true, narrow);
         go.setOnClickListener(v -> finishApply());
         goRow.addView(go, new LinearLayout.LayoutParams(-2, -2));
-        if(item.cover!=null&&item.cover.video()){
-            TextView preview=Filters.chip(this,single?L.t("Предпросмотр"):L.t("Посмотреть переход"));
-            preview.setOnClickListener(v->{
-                stopPreview();startActivity(Lib.preview(this,item).putExtra("sequence",!single).putExtra("icons",showIcons));
-            });
-            LinearLayout.LayoutParams opt=new LinearLayout.LayoutParams(-2,-2);
-            opt.gravity=Gravity.CENTER;opt.topMargin=Glass.dp(this,10);col.addView(preview,opt);
-        }
         col.addView(goRow, lp(16));
 
         setContentView(root);
         refreshAll();
+    }
+
+    private void addPreview(Glass.IconBar actions){
+        actions.add(R.drawable.ic_play,L.t("Предпросмотр"),()->{
+            stopPreview();
+            startActivity(Lib.preview(this,item).putExtra("screen",SCREENS[sel])
+                    .putExtra("icons",showIcons).putExtra("dark_text",darkText));
+        });
     }
 
     private int sel;

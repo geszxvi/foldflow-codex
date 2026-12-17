@@ -286,7 +286,6 @@ abstract class SettingsPart extends LibraryPart {
     void fxEach(java.util.function.Consumer<HomePreview> f) { for (HomePreview p : fxPreviews) f.accept(p); }
 
     void buildEffectsPage(LinearLayout col) {
-        fxDotsPaint = null;
         // Живой макет рабочего стола — сразу видно затемнение и рябь
         boolean separate=Store.foldable(this)&&FxPrefs.split(prefs);
         if(!separate)effectFocus=null;
@@ -352,11 +351,11 @@ abstract class SettingsPart extends LibraryPart {
                 on -> { fxEach(p -> p.setTapSparksEnabled(on)); updHint.run(); }, null));
         fx.add(new Fx("touch", R.drawable.ic_pulse, L.t("Касание"), L.t("Касание"),
                 L.t("Что происходит, когда касаетесь пустого места на рабочем столе"),
-                null, new String[]{Store.FX_RIPPLE, Store.FX_TAPSPARK}, null, touch));
+                null, null, touch));
 
         fx.add(new Fx("parallax", R.drawable.ic_layers, L.t("Параллакс"), L.t("Параллакс"),
                 L.t("Обои чуть смещаются при наклоне — появляется глубина"),
-                Store.FX_PARALLAX, null, on -> { fxEach(p -> p.setParallaxEnabled(on)); updHint.run(); }, null));
+                Store.FX_PARALLAX, on -> { fxEach(p -> p.setParallaxEnabled(on)); updHint.run(); }, null));
 
         // Блик при наклоне: сила
         LinearLayout gx = new LinearLayout(this);
@@ -375,7 +374,7 @@ abstract class SettingsPart extends LibraryPart {
         gx.addView(gs);
         fx.add(new Fx("glare", R.drawable.ic_glare, L.t("Блик"), L.t("Блик при наклоне"),
                 L.t("По обоям скользит мягкий свет, как по стеклу"),
-                Store.FX_GLARE, null, on -> { fxEach(p -> p.setGlare(on, prefs.getInt(Store.FX_GLARE_LEVEL, 50))); updHint.run(); }, gx));
+                Store.FX_GLARE, on -> { fxEach(p -> p.setGlare(on, prefs.getInt(Store.FX_GLARE_LEVEL, 50))); updHint.run(); }, gx));
 
         // Затемнение: обычное (сила) и ночное (часы и сила)
         Glass.Slider slider = new Glass.Slider(this, prefs.getInt(Store.FX_DIM_LEVEL, 30));
@@ -426,7 +425,7 @@ abstract class SettingsPart extends LibraryPart {
         dimBox.addView(subToggle(L.t("Ночью темнее"), L.t("в выбранные часы, утром — как было"), Store.FX_NIGHT, null, night));
         fx.add(new Fx("dim", R.drawable.ic_contrast, L.t("Затемнение"), L.t("Затемнение"),
                 L.t("Приглушает обои — всегда или только ночью"),
-                null, new String[]{Store.FX_DIM, Store.FX_NIGHT}, null, dimBox));
+                null, null, dimBox));
 
         LinearLayout sp = new LinearLayout(this);
         sp.setOrientation(LinearLayout.VERTICAL);
@@ -445,7 +444,7 @@ abstract class SettingsPart extends LibraryPart {
         sp.addView(liveSlider(L.t("Количество"), SparkleModel.AMOUNT, 45));
         fx.add(new Fx("sparkles", R.drawable.ic_sparkle, L.t("Искры"), L.t("Искры"),
                 L.t("Плывут поверх обоев и мерцают · немного расходуют заряд"),
-                Store.FX_SPARKLES, null, on -> { fxEach(p -> p.setSparklesEnabled(on)); if (on) sparksPausedHint(true); }, sp));
+                Store.FX_SPARKLES, on -> { fxEach(p -> p.setSparklesEnabled(on)); if (on) sparksPausedHint(true); }, sp));
 
         if(Store.foldable(this)){
             LinearLayout pick=new LinearLayout(this);
@@ -461,7 +460,7 @@ abstract class SettingsPart extends LibraryPart {
                 pick.addView(chip,cp);
             }
             fx.add(new Fx("split",R.drawable.ic_fold,L.t("Экраны"),L.t("Разные эффекты на экранах"),
-                    L.t("Настраивайте внешний и внутренний экраны отдельно."),FxPrefs.SPLIT,null,
+                    L.t("Настраивайте внешний и внутренний экраны отдельно."),FxPrefs.SPLIT,
                     on->{FxPrefs.setSplit(prefs,on);effectFocus=null;prefs.edit().putString("fx_tab","split").apply();pv.post(this::build);},pick));
         }
 
@@ -500,6 +499,10 @@ abstract class SettingsPart extends LibraryPart {
             View bar = fxTabs(fx, cur, box);
             LinearLayout.LayoutParams bl2 = new LinearLayout.LayoutParams(-1, -2);
             bl2.topMargin = dp(12);
+            bl2.leftMargin=bl2.rightMargin=-dp(6);
+            col.setClipChildren(false);
+            col.setClipToPadding(false);
+            body.setClipChildren(false);
             body.addView(bar, bl2);
             ScrollView ps = new ScrollView(this);        // доходит до низа экрана, уходит под плавающую панель
             ps.setVerticalScrollBarEnabled(false);
@@ -519,16 +522,14 @@ abstract class SettingsPart extends LibraryPart {
     /** Один эффект: значок, названия, описание, ключ настройки, реакция на включение и его параметры. */
     static final class Fx {
         final String id, tab, title, desc, key;      // key == null — группа: свои переключатели внутри
-        final String[] dots;                         // по каким настройкам гореть точке «включено»
         final int icon;
         final java.util.function.Consumer<Boolean> onChange;
         final View extra;
-        Fx(String id, int icon, String tab, String title, String desc, String key, String[] dots,
+        Fx(String id, int icon, String tab, String title, String desc, String key,
            java.util.function.Consumer<Boolean> onChange, View extra) {
             this.id = id; this.icon = icon; this.tab = tab; this.title = title; this.desc = desc;
-            this.key = key; this.dots = dots != null ? dots : new String[]{key}; this.onChange = onChange; this.extra = extra;
+            this.key = key; this.onChange = onChange; this.extra = extra;
         }
-        boolean anyOn(SharedPreferences p) { for (String k : dots) if (k != null && p.getBoolean(k, false)) return true; return false; }
     }
 
     /** Переключатель внутри группы: название, подпись, а под ним — его параметры (видны, пока включён). */
@@ -562,13 +563,10 @@ abstract class SettingsPart extends LibraryPart {
                 if (on) fxReveal(box, grow, 0);
             }
             if (onChange != null) onChange.accept(on);
-            if (fxDotsPaint != null) fxDotsPaint.run();
         });
         return box;
     }
 
-    /** Обновить точки «включено» на значках вкладок (внешний экран). */
-    Runnable fxDotsPaint;
 
     /** Компактный выбор из нескольких значений: касание — следующее значение по кругу. */
     View cycleChip(String prefix, String key, String[] vals, String[] labels, String def) {
@@ -601,7 +599,32 @@ abstract class SettingsPart extends LibraryPart {
         return l;
     }
 
-    /** Отметка «включено» на значке вкладки. */
+    // The dot follows the open settings panel, independent of the effect's switch.
+    private void highlightEffect(View icon,TextView label,View dot,boolean selected){
+        boolean animate=dot.isLaidOut();
+        if(Boolean.valueOf(selected).equals(dot.getTag()))return;
+        dot.setTag(selected);
+        float alpha=selected?1f:.38f, scale=selected?1f:0f;
+        int color=selected?Glass.WHITE:Glass.TEXT_3;
+        icon.animate().cancel();dot.animate().cancel();
+        if(label.getTag() instanceof android.animation.ValueAnimator anim)anim.cancel();
+        if(!animate){
+            icon.setAlpha(alpha);label.setTextColor(color);
+            dot.setScaleX(scale);dot.setScaleY(scale);
+            return;
+        }
+        icon.animate().alpha(alpha).setDuration(220).start();
+        android.animation.ValueAnimator tint=android.animation.ValueAnimator.ofArgb(label.getCurrentTextColor(),color);
+        tint.setDuration(220);
+        tint.addUpdateListener(a->label.setTextColor((int)a.getAnimatedValue()));
+        label.setTag(tint);
+        tint.start();
+        dot.animate().scaleX(scale).scaleY(scale).setDuration(selected?300:180)
+                .setInterpolator(selected?new android.view.animation.OvershootInterpolator(3f):
+                        new android.view.animation.AccelerateInterpolator()).start();
+    }
+
+
     View fxDot() {
         View d = new View(this);
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
@@ -628,10 +651,8 @@ abstract class SettingsPart extends LibraryPart {
         paint[0] = () -> {
             for (int i = 0; i < n; i++) {
                 boolean s = fx.get(i).id.equals(sel[0]);
-                cells[i].setBackground(s ? Glass.chrome(this, dp(19), true) : null);
-                icons[i].setAlpha(s ? 1f : 0.6f);
-                labels[i].setTextColor(s ? Glass.WHITE : Glass.TEXT_2);
-                dots[i].setVisibility(fx.get(i).anyOn(prefs) ? View.VISIBLE : View.INVISIBLE);
+                cells[i].setSelected(s);
+                highlightEffect(icons[i],labels[i],dots[i],s);
             }
         };
         for (int i = 0; i < n; i++) {
@@ -648,13 +669,14 @@ abstract class SettingsPart extends LibraryPart {
             LinearLayout in = new LinearLayout(this);
             in.setOrientation(LinearLayout.VERTICAL);
             in.setGravity(Gravity.CENTER_HORIZONTAL);
-            in.setPadding(0, dp(9), 0, dp(8));
-            ImageView ic = Glass.icon(this, f.icon, 22);
-            in.addView(ic);
-            TextView lb = Glass.text(this, f.tab, 10, Glass.TEXT_2, false);
+            ImageView ic=Glass.icon(this,f.icon,24);
+            FrameLayout iconBox=new FrameLayout(this);
+            iconBox.addView(ic,new FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER));
+            in.addView(iconBox,new LinearLayout.LayoutParams(dp(40),dp(40)));
+            TextView lb=Glass.text(this,f.tab,11,Glass.TEXT_3,false);
             lb.setMaxLines(1);
             lb.setGravity(Gravity.CENTER);
-            lb.setPadding(dp(1),dp(4),dp(1),0);
+            lb.setPadding(0,dp(2),0,0);
             lb.setEllipsize(android.text.TextUtils.TruncateAt.END);
             int maxSize=Math.round(lb.getTextSize());
             lb.setAutoSizeTextTypeUniformWithConfiguration(Math.max(1,Math.round(maxSize*.8f)),
@@ -662,13 +684,12 @@ abstract class SettingsPart extends LibraryPart {
             in.addView(lb, new LinearLayout.LayoutParams(-1, -2));
             cell.addView(in, new FrameLayout.LayoutParams(-1, -2));
             View dot = fxDot();
-            FrameLayout.LayoutParams dl = new FrameLayout.LayoutParams(dp(5), dp(5), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-            dl.topMargin = dp(8);
-            dl.leftMargin = dp(19);
-            cell.addView(dot, dl);
+            LinearLayout.LayoutParams dl=new LinearLayout.LayoutParams(dp(4),dp(4));
+            dl.topMargin=dp(6);
+            in.addView(dot,dl);
             cells[i] = cell; icons[i] = ic; labels[i] = lb; dots[i] = dot;
             int idx = i;
-            panels[i] = fxPanel(f, () -> paint[0].run());
+            panels[i] = fxPanel(f);
             cell.setOnClickListener(v -> {
                 v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
                 boolean close = fx.get(idx).id.equals(sel[0]);      // нажали на открытый — закрываем
@@ -682,7 +703,6 @@ abstract class SettingsPart extends LibraryPart {
             bar.addView(cell, cl);
         }
         paint[0].run();
-        fxDotsPaint = paint[0];
         for (int i = 0; i < n; i++) if (fx.get(i).id.equals(cur)) { box.addView(panels[i], new FrameLayout.LayoutParams(-1, -2)); }
         box.setOpen(box.getChildCount() > 0, false);
         View pager=effectPager(rows,firstPage,8,page->{
@@ -693,12 +713,12 @@ abstract class SettingsPart extends LibraryPart {
             box.swap(panels[idx]);
         });
         pager.setBackground(Glass.chrome(this,dp(24),false));
-        pager.setPadding(dp(n>perPage?14:6),dp(5),dp(6),dp(5));
+        pager.setPadding(dp(n>perPage?14:6),dp(6),dp(8),dp(9));
         return pager;
     }
 
     /** Панель эффекта для внешнего экрана: заголовок, строка описания, переключатель, параметры. */
-    View fxPanel(Fx f, Runnable onToggle) {
+    View fxPanel(Fx f) {
         LinearLayout card = Glass.card(this);
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
@@ -712,7 +732,7 @@ abstract class SettingsPart extends LibraryPart {
         Glass.Toggle tg = f.key == null ? null : new Glass.Toggle(this, prefs.getBoolean(f.key, false));
         if (tg != null) head.addView(tg);
         card.addView(head);
-        fxWire(card, f, tg, onToggle);
+        fxWire(card, f, tg);
         return card;
     }
 
@@ -723,8 +743,15 @@ abstract class SettingsPart extends LibraryPart {
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
         ImageView ic = Glass.icon(this, f.icon, 22);
-        ic.setAlpha(0.85f);
-        head.addView(ic);
+        LinearLayout marker=new LinearLayout(this);
+        marker.setOrientation(LinearLayout.VERTICAL);
+        marker.setGravity(Gravity.CENTER_HORIZONTAL);
+        marker.addView(ic);
+        View dot=fxDot();
+        LinearLayout.LayoutParams dl=new LinearLayout.LayoutParams(dp(4),dp(4));
+        dl.topMargin=dp(4);
+        marker.addView(dot,dl);
+        head.addView(marker);
         TextView t = Glass.text(this, f.title, 16, Glass.WHITE, false);
         t.setIncludeFontPadding(false);
         head.setMinimumHeight(Math.max(dp(40),t.getLineHeight()*2));
@@ -745,12 +772,15 @@ abstract class SettingsPart extends LibraryPart {
         TextView d = Glass.text(this, f.desc, 12, Glass.TEXT_2, false);
         d.setPadding(dp(36), dp(6), 0, 0);
         moreIn.addView(d);
-        fxWire(moreIn, f, tg, null);
+        fxWire(moreIn, f, tg);
         SmoothBox more = new SmoothBox(this);
         more.addView(moreIn, new FrameLayout.LayoutParams(-1, -2));
         more.setOpen(open, false);
         card.addView(more, new LinearLayout.LayoutParams(-1, -2));
-        card.setBackground(Glass.chrome(this, dp(22), open));
+        card.setBackground(Glass.chrome(this,dp(22),false));
+        head.setSelected(open);
+        highlightEffect(ic,t,dot,open);
+        head.setTag((Runnable)()->highlightEffect(ic,t,dot,head.isSelected()));
         card.setTag(more);
         head.setOnClickListener(v -> {
             v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
@@ -761,7 +791,11 @@ abstract class SettingsPart extends LibraryPart {
                 View c = list.getChildAt(i);
                 boolean me = c == card && !wasOpen;
                 if (c.getTag() instanceof SmoothBox) ((SmoothBox) c.getTag()).setOpen(me, true);
-                c.setBackground(Glass.chrome(this, dp(22), me));
+                if(c instanceof LinearLayout row){
+                    View header=row.getChildAt(0);
+                    header.setSelected(me);
+                    if(header.getTag() instanceof Runnable update)update.run();
+                }
             }
             if (!wasOpen) fxReveal(card, grow, closedAbove(list, card));
         });
@@ -831,7 +865,7 @@ abstract class SettingsPart extends LibraryPart {
     }
 
     /** Переключатель и параметры: параметры видны, пока эффект включён. */
-    void fxWire(LinearLayout into, Fx f, Glass.Toggle tg, Runnable onToggle) {
+    void fxWire(LinearLayout into, Fx f, Glass.Toggle tg) {
         View extra = f.extra;
         if (extra != null) {
             if (extra.getParent() != null) ((android.view.ViewGroup) extra.getParent()).removeView(extra);
@@ -855,7 +889,6 @@ abstract class SettingsPart extends LibraryPart {
                 if (on) fxReveal(cardOf(into), grow, 0);
             }
             if (f.onChange != null) f.onChange.accept(on);
-            if (onToggle != null) onToggle.run();
         });
     }
 

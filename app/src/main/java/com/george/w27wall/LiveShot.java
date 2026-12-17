@@ -35,7 +35,8 @@ final class LiveShot extends FrameLayout {
     private final Sparkles sparkles;
     private final PhoneUi ui;
     private TextureView tex;
-    private MediaPlayer player;
+    private String stream;
+    private Playback playback;
     private Lib.Item item;
     private Lib.Slot slot;
     private String screen;
@@ -83,24 +84,56 @@ final class LiveShot extends FrameLayout {
 
     // ---------- обои ----------
 
-    void bind(Lib.Item it, Lib.Slot s, String screen) {
-        item = it; slot = s; this.screen = screen;
-        ui.setScreen(screen);
-        still.setImageDrawable(null);
-        if (it == null || s == null) return;
-        boolean middle = "middle".equals(Store.prefs(getContext()).getString(Store.KEY_HOLD, "end"));
-        Thumbs.local(still, Thumbs.key(it, s, screen, middle ? 1201 : 1200), () -> s.video()
-                ? cropped(Lib.decode(Lib.still(getContext(), it, s, middle ? "mid" : "end"), 1200))
-                : Lib.preview(getContext(), it, s, screen, 1200));
-    }
+    void setDarkText(boolean dark){ui.setDarkText(dark);}
 
-    private Bitmap cropped(Bitmap full) {
-        if (full == null) return null;
-        float[] k = Lib.effectiveCrop(slot, Store.aspect(getContext(), screen));
-        int l = Math.max(0, Math.round(k[0] * full.getWidth())), t = Math.max(0, Math.round(k[1] * full.getHeight()));
-        int r = Math.min(full.getWidth(), Math.max(l + 1, Math.round(k[2] * full.getWidth())));
-        int b = Math.min(full.getHeight(), Math.max(t + 1, Math.round(k[3] * full.getHeight())));
-        return Bitmap.createBitmap(full, l, t, r - l, b - t);
+    // Static home tiles retain their configured hold frame. A full-size preview
+    // starts from the opening pose and hands over to video on the first update.
+    void bind(Lib.Item it,Lib.Slot s,String role){
+        setSource(it,s,role,null);
+        if(s==null)return;
+        if(s.video())loadHold();
+        else Thumbs.local(still,Thumbs.key(it,s,role,1200),()->Lib.preview(getContext(),it,s,role,1200));
+    }
+    void open(Lib.Item it,String role,String url){
+        Lib.Slot s=it==null?null:it.slot(role);
+        if(s==null&&url!=null){s=new Lib.Slot();s.type="video";}
+        if(s==null||!s.video()){bind(it,s,role);return;}
+        setSource(it,s,role,url);
+        play();
+    }
+    private void setSource(Lib.Item it,Lib.Slot s,String role,String url){
+        stop();
+        item=it;slot=s;screen=role;stream=url;
+        ui.setScreen(role);
+        still.setTag(null);still.setImageDrawable(null);
+        still.resetPivot();
+        still.setScaleX(1);still.setScaleY(1);
+        still.setTranslationX(0);still.setTranslationY(0);
+        still.setScaleType(canPlay()?ImageView.ScaleType.FIT_XY:ImageView.ScaleType.CENTER_CROP);
+        if(canPlay())fitVideo();
+    }
+    private void loadHold(){
+        boolean mid="middle".equals(Store.prefs(getContext()).getString(Store.KEY_HOLD,"end"));
+        loadFrame(mid?"mid":"end",mid?1201:1200);
+    }
+    private void loadFrame(String which,int key){
+        Lib.Item it=item;Lib.Slot s=slot;
+        if(it==null||s==null)return;
+        Thumbs.local(still,Thumbs.key(it,s,screen,key),()->Lib.decode(Lib.still(getContext(),it,s,which),1200));
+    }
+    private void fitVideo(){
+        int w=getWidth(),h=getHeight();
+        if(!canPlay()||w<1||h<1||slot.w<=0||slot.h<=0)return;
+        float[] c=Lib.effectiveCrop(slot,(float)w/h);
+        float sx=1/(c[2]-c[0]),sy=1/(c[3]-c[1]);
+        float dx=-c[0]*w*sx,dy=-c[1]*h*sy;
+        still.setPivotX(0);still.setPivotY(0);
+        still.setScaleX(sx);still.setScaleY(sy);
+        still.setTranslationX(dx);still.setTranslationY(dy);
+        if(tex!=null){
+            Matrix mx=new Matrix();mx.setScale(sx,sy);mx.postTranslate(dx,dy);
+            tex.setTransform(mx);
+        }
     }
 
     boolean canPlay() { return slot != null && slot.video(); }
@@ -114,60 +147,92 @@ final class LiveShot extends FrameLayout {
             return;
         }
         stop();
-        tex = new TextureView(getContext());
-        content.addView(tex, 0, new LayoutParams(-1, -1));
-        tex.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
-            @Override public void onSurfaceTextureAvailable(SurfaceTexture st, int w, int h) { start(new Surface(st), w, h); }
-            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture st, int w, int h) { }
-            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture st) {
-                release();                               // плеер отпускается в потоке плееров…
-                // …и только после него уничтожаем поверхность — в том же потоке, по очереди
-                UnfoldWallpaperService.media().post(() -> { try { st.release(); } catch (Throwable ignored) { } });
+        still.setImageDrawable(null);
+        loadFrame("start",1202);
+        TextureView view=tex=new TextureView(getContext());
+        view.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
+            boolean rendered;
+            @Override public void onSurfaceTextureAvailable(SurfaceTexture st,int w,int h){
+                if(view!=tex)return;
+                fitVideo();
+                Playback next=playback=new Playback(new Surface(st));
+                UnfoldWallpaperService.media().post(next::prepare);
+            }
+            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture st,int w,int h){
+                if(view==tex)fitVideo();
+            }
+            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture st){
+                if(view==tex)release();
+                UnfoldWallpaperService.media().post(st::release);
                 return false;
             }
-            @Override public void onSurfaceTextureUpdated(SurfaceTexture st) { }
+            @Override public void onSurfaceTextureUpdated(SurfaceTexture st){
+                if(view!=tex||rendered)return;
+                rendered=true;
+                still.setAlpha(0f);
+                loadHold();
+            }
         });
+        content.addView(view,0,new LayoutParams(-1,-1));
     }
 
-    private void start(Surface surface, int vw, int vh) {
-        try {
-            MediaPlayer m = new MediaPlayer();
-            m.setDataSource(Lib.source(getContext(), item, slot).getAbsolutePath());
-            m.setSurface(surface);
-            m.setVolume(0f, 0f);
-            m.setOnPreparedListener(x -> {
-                if (tex == null) return;
-                float[] c = Lib.effectiveCrop(slot, (float) vw / vh);
-                float sx = 1f / (c[2] - c[0]), sy = 1f / (c[3] - c[1]);
-                Matrix mx = new Matrix();
-                mx.setScale(sx, sy);
-                mx.postTranslate(-c[0] * sx * vw, -c[1] * sy * vh);
-                tex.setTransform(mx);
-                float sp = Store.speed(Store.prefs(getContext()));
-                if (Math.abs(sp - 1f) > 0.01f) x.setPlaybackParams(x.getPlaybackParams().setSpeed(sp));
-                x.start();
-                still.animate().alpha(0f).setStartDelay(120).setDuration(200).start();
-            });
-            m.setOnCompletionListener(x -> stop());
-            m.prepareAsync();
-            player = m;
-        } catch (Throwable e) { stop(); }
-    }
-
-    private void release() {
-        // освобождение — в фоновом потоке плееров: release() может занять сотни миллисекунд
-        if (player != null) { MediaPlayer old = player; player = null; UnfoldWallpaperService.media().post(() -> { try { old.release(); } catch (Throwable ignored) { } }); }
-    }
-
-    void stop() {
-        release();
-        if (tex != null) {
-            TextureView t = tex;
-            tex = null;
-            post(() -> { if (t.getParent() == content) content.removeView(t); });
+    private final class Playback {
+        final Surface output;
+        final boolean remote=stream!=null;
+        final String path=remote?stream:Lib.source(getContext(),item,slot).getAbsolutePath();
+        final float speed=Store.speed(Store.prefs(getContext()));
+        MediaPlayer decoder;
+        Playback(Surface surface){output=surface;}
+        void prepare(){
+            try{
+                MediaPlayer mp=decoder=new MediaPlayer();
+                mp.setDataSource(path);
+                mp.setSurface(output);mp.setVolume(0,0);
+                mp.setOnPreparedListener(m->{
+                    if(decoder!=m)return;
+                    int w=m.getVideoWidth(),h=m.getVideoHeight();
+                    if(remote)post(()->{
+                        if(playback!=this)return;
+                        slot.w=w;slot.h=h;fitVideo();
+                    });
+                    try{
+                        m.start();
+                        if(Math.abs(speed-1f)>.01f)try{
+                            m.setPlaybackParams(m.getPlaybackParams().setSpeed(speed));
+                        }catch(Exception ignored){}
+                    }catch(Exception e){fail();}
+                });
+                mp.setOnCompletionListener(m->post(()->{
+                    if(playback!=this)return;
+                    if(remote)release();else stop();
+                }));
+                mp.setOnErrorListener((m,what,extra)->{fail();return true;});
+                mp.prepareAsync();
+            }catch(Exception e){fail();}
         }
-        still.animate().cancel();
-        still.setAlpha(1f);
+        void fail(){
+            post(()->{
+                if(playback!=this)return;
+                stop();loadHold();
+                android.widget.Toast.makeText(getContext(),L.t("Не удалось загрузить видео"),android.widget.Toast.LENGTH_SHORT).show();
+            });
+        }
+        void dispose(){
+            MediaPlayer old=decoder;decoder=null;
+            if(old!=null)try{old.release();}catch(Exception ignored){}
+            output.release();
+        }
+    }
+    void freeze(){release();}
+    private void release(){
+        Playback old=playback;playback=null;
+        if(old!=null)UnfoldWallpaperService.media().post(old::dispose);
+    }
+    void stop(){
+        release();
+        TextureView old=tex;tex=null;
+        if(old!=null&&old.getParent()==content)content.removeView(old);
+        still.animate().cancel();still.setAlpha(1f);
     }
 
     // ---------- эффекты ----------
@@ -282,6 +347,7 @@ final class LiveShot extends FrameLayout {
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
         super.onSizeChanged(w, h, ow, oh);
+        fitVideo();
         if (lastAdj != null) { float[] a = lastAdj; lastAdj = null; setAdjust(a); }   // виньетка — под новый размер
     }
 
