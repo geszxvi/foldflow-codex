@@ -743,15 +743,8 @@ abstract class SettingsPart extends LibraryPart {
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
         ImageView ic = Glass.icon(this, f.icon, 22);
-        LinearLayout marker=new LinearLayout(this);
-        marker.setOrientation(LinearLayout.VERTICAL);
-        marker.setGravity(Gravity.CENTER_HORIZONTAL);
-        marker.addView(ic);
-        View dot=fxDot();
-        LinearLayout.LayoutParams dl=new LinearLayout.LayoutParams(dp(4),dp(4));
-        dl.topMargin=dp(4);
-        marker.addView(dot,dl);
-        head.addView(marker);
+        ic.setAlpha(0.85f);
+        head.addView(ic);
         TextView t = Glass.text(this, f.title, 16, Glass.WHITE, false);
         t.setIncludeFontPadding(false);
         head.setMinimumHeight(Math.max(dp(40),t.getLineHeight()*2));
@@ -777,10 +770,7 @@ abstract class SettingsPart extends LibraryPart {
         more.addView(moreIn, new FrameLayout.LayoutParams(-1, -2));
         more.setOpen(open, false);
         card.addView(more, new LinearLayout.LayoutParams(-1, -2));
-        card.setBackground(Glass.chrome(this,dp(22),false));
-        head.setSelected(open);
-        highlightEffect(ic,t,dot,open);
-        head.setTag((Runnable)()->highlightEffect(ic,t,dot,head.isSelected()));
+        card.setBackground(Glass.chrome(this, dp(22), open));
         card.setTag(more);
         head.setOnClickListener(v -> {
             v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
@@ -791,11 +781,7 @@ abstract class SettingsPart extends LibraryPart {
                 View c = list.getChildAt(i);
                 boolean me = c == card && !wasOpen;
                 if (c.getTag() instanceof SmoothBox) ((SmoothBox) c.getTag()).setOpen(me, true);
-                if(c instanceof LinearLayout row){
-                    View header=row.getChildAt(0);
-                    header.setSelected(me);
-                    if(header.getTag() instanceof Runnable update)update.run();
-                }
+                c.setBackground(Glass.chrome(this, dp(22), me));
             }
             if (!wasOpen) fxReveal(card, grow, closedAbove(list, card));
         });
