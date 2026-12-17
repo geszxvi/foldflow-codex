@@ -198,7 +198,6 @@ final class FoldPlayer {
             float overhang=cover.getWidth()-(w-half);
             float exposed=Math.max(0,-cos)*half + Math.max(0,cos)*overhang + depth;
             float hinge=(getWidth()-(w-half)+exposed)*.5f;
-            float hinge=(getWidth()-(w-half)+half*exposed)*.5f;
             c.save();
             if(b<1)c.saveLayerAlpha(0,0,getWidth(),getHeight(),(int)(255*b));
             c.translate(hinge-half,(getHeight()-h)*.5f);
