@@ -68,32 +68,13 @@ final class FoldPlayer {
         stage.postDelayed(()->{if(request==epoch&&resumed)onEnd.run();},160);
     }
 
-    /** Side of the rotating half, in normalised coordinates. */
-    private static final class Edge {
-        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
-        final Shader finish=new LinearGradient(0,0,1,0,
-                new int[]{0xff303641,0xffd5dae2,0xff828b98,0xff595e69,0xffb5bbc5,0xff353943},
-                new float[]{0,.11f,.22f,.75f,.91f,1}, Shader.TileMode.CLAMP);
-        void draw(Canvas c) {
-            paint.setShader(finish);
-            c.drawRoundRect(0,.003f,1,.997f,.35f,.012f,paint);
-            paint.setShader(null);
-            paint.setColor(0x9a252731);
-            c.drawRect(0,.104f,1,.109f,paint);
-            c.drawRect(0,.903f,1,.908f,paint);
-        }
-    }
-
     // The camera is fixed at the hinge. Only the front leaf turns.
     // Clip a single live inner display twice so both leaves always show the same frame.
     final class Stage extends FrameLayout {
         final android.view.animation.PathInterpolator outE=new android.view.animation.PathInterpolator(.2f,0,0,1);
         final android.view.animation.PathInterpolator inOut=new android.view.animation.PathInterpolator(.45f,0,.15f,1);
-        final float[] projection=new float[9];
-        final Edge edge=new Edge();
-        final Matrix leafTransform=new Matrix();
-        final android.graphics.drawable.GradientDrawable crease=gradient(0x00000000,0x64000000,0x18ffffff,0x00ffffff);
-        final android.graphics.drawable.GradientDrawable glint=gradient(0x00ffffff,0x30ffffff,0x00ffffff);
+        final android.graphics.drawable.GradientDrawable edge=gradient(0xff242832,0xff505763,0xff343a42);
+        final android.graphics.drawable.GradientDrawable glint=gradient(0x00ffffff,0x12ffffff,0x00ffffff);
         ValueAnimator animation;
         float open,arrival,time;
         boolean entering,arrived,opening;
@@ -161,86 +142,74 @@ final class FoldPlayer {
                 View v=getChildAt(i);v.layout(0,0,v.getMeasuredWidth(),v.getMeasuredHeight());
             }
             int w=inner.getWidth(),h=inner.getHeight(),half=w/2;
-            int radius=Math.max(1,Math.round(h*.012f));
-            crease.setBounds(half-radius,0,half+radius,h);
+            edge.setBounds(0,0,Math.max(1,Math.round(h*.007f)),h);
+            edge.setCornerRadius(Math.max(1,h*.002f));
             glint.setBounds(0,0,half/2,h);
         }
         private void drawPanel(Canvas c,Panel p){
             c.save();c.translate((getWidth()-p.getWidth())*.5f,(getHeight()-p.getHeight())*.5f);
             drawChild(c,p,getDrawingTime());c.restore();
         }
-        // Perspective about a vertical hinge, with a fixed eye distance. The hinge
-        // and back panel remain full height, including the first and last frame.
-        private void rotateLeaf(float angle,int span,int h,boolean front){
-            float cos=Math.abs((float)Math.cos(angle));
-            float depth=Math.min(.018f,dp(16)/(float)h)*(float)Math.sin(angle);
-            float k=(front?-depth:depth)/Math.max(1,span);
-            projection[0]=cos;projection[1]=0;projection[2]=0;
-            projection[3]=0;projection[4]=1;projection[5]=0;
-            projection[6]=k;projection[7]=0;projection[8]=1;
-            leafTransform.setValues(projection);
-        }
         @Override protected void dispatchDraw(Canvas c){
             if(active==null)return;
             if(!entering){
-                // TextureView creates its surface only on the first hardware draw.
+                // Both media surfaces must get a hardware draw before playback.
                 c.saveLayerAlpha(0,0,getWidth(),getHeight(),1);
                 drawPanel(c,inner);drawPanel(c,cover);c.restore();
                 return;
             }
             if(open>=1){drawPanel(c,inner);return;}
             int w=inner.getWidth(),h=inner.getHeight(),half=w/2;
-            float p=open,b=arrival;
-            float angle=(float)Math.PI*p;
-            float cos=(float)Math.cos(angle);
-            float sin=(float)Math.sin(angle);
-            float depth=h*FoldShell.LEAF_DEPTH*sin;
-            float overhang=cover.getWidth()-(w-half);
-            float exposed=Math.max(0,-cos)*half + Math.max(0,cos)*overhang + depth;
-            float hinge=(getWidth()-(w-half)+exposed)*.5f;
+            float cos=(float)Math.cos(Math.PI*open);
+            float face=Math.abs(cos);
+            boolean front=cos>0;
+            float span=front?cover.getWidth():half;
+            float thickness=edge.getBounds().width()*(float)Math.sin(Math.PI*open);
+            float reach=span*face;
+            float left=(front?0:-reach)-thickness;
+            float right=Math.max(w-half,front?reach:0);
+            float hinge=(getWidth()-left-right)*.5f;
             c.save();
-            if(b<1)c.saveLayerAlpha(0,0,getWidth(),getHeight(),(int)(255*b));
-            c.translate(hinge-half,(getHeight()-h)*.5f);
-            if(p>0){
-                c.save();c.clipRect(half,0,w,h);
-                drawChild(c,inner,getDrawingTime());
-                c.drawARGB((int)(255*.92f*(1-seg(p,.15f,.95f))),0,0,0);c.restore();
-            }
-            c.save();
-            boolean front=p<.5f;
-            rotateLeaf(angle,front?w-half:half,h,front);
-            c.translate(half-(front?depth:0),h*.5f);
-            c.concat(leafTransform);
-            c.translate(front?-overhang:-half,-h*.5f);
-            if(front){
-                drawChild(c,cover,getDrawingTime());
-                c.clipPath(cover.shell);
-                c.drawARGB((int)(255*Math.min(.7f,p*1.5f)),0,0,0);
-                if(time<850){
-                    c.translate(-half+half*2.2f*seg(time,260,850),0);glint.draw(c);
-                }
-            }else{
-                float q=(p-.5f)*2;
-                c.clipRect(0,0,half,h);drawChild(c,inner,getDrawingTime());
-                c.drawARGB((int)(255*.75f*(1-q)),0,0,0);
-            }
-            c.restore();
-            // The moving leaf has a real edge even when viewed exactly side-on.
-            if(depth>.25f){
-                float perspective=Math.min(.018f,dp(16)/(float)h)*sin;
-                float tip=half+cos*(front?w-half:half)/(1-perspective);
-                float rise=h*.5f*perspective/(1-perspective);
+            if(arrival<1)c.saveLayerAlpha(0,0,getWidth(),getHeight(),(int)(255*arrival));
+            c.translate(hinge,(getHeight()-h)*.5f);
+            // Show only the exposed portion of the rear leaf. Never stack two rims.
+            float reveal=front?reach:0;
+            if(reveal<w-half){
                 c.save();
-                c.translate(tip-depth,-rise);
-                c.scale(depth,h+2*rise);
+                c.clipRect(reveal,0,w-half,h);
+                c.translate(-half,0);
+                drawChild(c,inner,getDrawingTime());
+                c.drawARGB((int)(220*(1-seg(open,.15f,.95f))),0,0,0);
+                c.restore();
+            }
+            if(reach>=1){
+                c.save();
+                if(front)c.translate(-thickness,0);
+                c.scale(face,1);
+                if(front){
+                    drawChild(c,cover,getDrawingTime());
+                    c.clipPath(cover.shell);
+                    if(time<850){
+                        c.save();c.translate(-half+half*2.2f*seg(time,260,850),0);glint.draw(c);c.restore();
+                    }
+                }else{
+                    c.translate(-half,0);
+                    c.clipRect(0,0,half,h);
+                    drawChild(c,inner,getDrawingTime());
+                }
+                // Dim the grazing surface to opaque graphite before it collapses into a line.
+                int dark=Math.round(255*(1-seg(face,.035f,.88f)));
+                c.drawARGB(dark,12,14,18);
+                c.restore();
+            }
+            if(thickness>.1f){
+                c.save();
+                c.translate((front?reach:-reach)-thickness,0);
+                c.scale(thickness/edge.getBounds().width(),1);
                 edge.draw(c);
                 c.restore();
             }
-            if(!front){
-                crease.setAlpha((int)(255*(1-seg(p,.55f,1))));
-                crease.draw(c);
-            }
-            if(b<1)c.restore();
+            if(arrival<1)c.restore();
             c.restore();
         }
     }
