@@ -41,7 +41,6 @@ final class CatalogPane extends FrameLayout {
     private final Host host;
     private LinearLayout col;
     private ScrollView scroll;
-    private final LinearLayout shell;
     private final int side;
 
     /** Ширина, доступная для ленты: экран минус реальные боковые отступы (на раскрытом они шире). */
@@ -68,27 +67,16 @@ final class CatalogPane extends FrameLayout {
                 return super.onInterceptTouchEvent(e);
             }
         };
-        scroll.setClipToPadding(true);
+        scroll.setClipToPadding(false);
         scroll.setVerticalScrollBarEnabled(false);
         col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(side, 0, side, Glass.dp(act, 130));
+        col.setPadding(side, Glass.dp(act, 20), side, Glass.dp(act, 130));
         // при перелистывании страница едет через весь экран, а не обрезается у боковых отступов
         col.setClipToPadding(false);
         col.setClipChildren(false);
         scroll.addView(col);
-        // Only the feed owns a vertical scroll position, independent for each source.
-        shell = new LinearLayout(a);
-        shell.setOrientation(LinearLayout.VERTICAL);
-        root.addView(shell, new FrameLayout.LayoutParams(-1, -1));
-        LinearLayout header = new LinearLayout(a);
-        header.setOrientation(LinearLayout.VERTICAL);
-        header.setPadding(side, Glass.dp(act, 20), side, 0);
-        shell.addView(header, new LinearLayout.LayoutParams(-1, -2));
-        shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
-            if(t!=ot)placeOverlays();
-        });
+        root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> onScrolled());
 
         LinearLayout head = new LinearLayout(a);
@@ -97,7 +85,7 @@ final class CatalogPane extends FrameLayout {
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.addView(Glass.title(a, L.t("Каталог"), 34));
         head.addView(titles);
-        header.addView(head);
+        col.addView(head);
 
         // Источник: наша подборка, большие библиотеки или ИИ
         LinearLayout tabs = new LinearLayout(a);
@@ -145,7 +133,7 @@ final class CatalogPane extends FrameLayout {
         tabStrip.setHorizontalFadingEdgeEnabled(true);
         tabStrip.setFadingEdgeLength(Glass.dp(a, 28));
         tabStrip.addView(tabs, new FrameLayout.LayoutParams(-2, -2));
-        header.addView(tabStrip, lp(18));
+        col.addView(tabStrip, lp(18));
         hScrolls.add(tabStrip);
 
         body = new LinearLayout(a);
@@ -181,12 +169,13 @@ final class CatalogPane extends FrameLayout {
     private View upBtn;
     private LinearLayout floatBar;
     private View searchRow;
-    private int bottomInset, prevY;
+    private int topInset, bottomInset, prevY;
 
     /** Отступы под системные панели и нижнюю панель вкладок. */
     void setInsets(int top, int bottom) {
+        topInset = top;
         bottomInset = bottom;
-        shell.setPadding(0, top, 0, bottom);
+        scroll.setPadding(0, top, 0, bottom);
         placeOverlays();
     }
 
@@ -201,7 +190,7 @@ final class CatalogPane extends FrameLayout {
         }
         if (floatBar != null) {
             FrameLayout.LayoutParams l = (FrameLayout.LayoutParams) floatBar.getLayoutParams();
-            l.topMargin = scroll.getTop() + Glass.dp(a, 8);
+            l.topMargin = topInset + Glass.dp(a, 8);
             floatBar.setLayoutParams(l);
         }
         if (upBtn != null) upBtn.requestLayout();
@@ -301,7 +290,7 @@ final class CatalogPane extends FrameLayout {
                     }
                     ptrActive = true;
                     ptrPull = Math.min(max, dy * 0.5f);
-                    ptr.setTranslationY(scroll.getTop() + ptrPull - Glass.dp(a, 30));
+                    ptr.setTranslationY(topInset + ptrPull - Glass.dp(a, 30));
                     ptr.setAlpha(Math.min(1f, ptrPull / trigger));
                     ptr.setRotation(ptrPull * 3);
                     float sc = 0.6f + 0.4f * Math.min(1f, ptrPull / trigger);
@@ -316,7 +305,7 @@ final class CatalogPane extends FrameLayout {
                     ptrActive = false;
                     if (go) {
                         v.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM);
-                        ptr.animate().translationY(scroll.getTop() + Glass.dp(a, 40)).rotationBy(360).setDuration(500).start();
+                        ptr.animate().translationY(topInset + Glass.dp(a, 40)).rotationBy(360).setDuration(500).start();
                         newSearch(true);
                         ptr.postDelayed(this::resetPtr, 700);
                     } else resetPtr();
@@ -467,7 +456,7 @@ final class CatalogPane extends FrameLayout {
 
     private void resetPtr() {
         if (ptr == null) return;
-        ptr.animate().translationY(scroll.getTop() - Glass.dp(a, 60)).alpha(0f).scaleX(0.6f).scaleY(0.6f).setDuration(220).start();
+        ptr.animate().translationY(topInset - Glass.dp(a, 60)).alpha(0f).scaleX(0.6f).scaleY(0.6f).setDuration(220).start();
     }
 
     private static final class FeedState {
@@ -595,6 +584,9 @@ final class CatalogPane extends FrameLayout {
         displaySource(k);
     }
     private void displaySource(int k) {
+        // Switching a visible tab must not move the header to a saved feed offset.
+        int headerOffset=source>0 && source!=k && scroll.getScrollY()<body.getTop()
+                ? scroll.getScrollY() : -1;
         if(source>=1)LibraryPart.forgetTransfer();
         rememberPosition();
         anchorViews.clear();
@@ -605,7 +597,11 @@ final class CatalogPane extends FrameLayout {
         body.removeAllViews();
         results = null;
         cells.clear();
-        scroll.scrollTo(0, 0);
+        if(headerOffset>=0){
+            FeedState target=memory();
+            target.y=headerOffset;
+            target.anchor="";
+        }else scroll.scrollTo(0,0);
         if (floatBar != null) { root.removeView(floatBar); floatBar = null; }
         overlaysShown = true;
         setOverlays(false);
@@ -890,12 +886,6 @@ final class CatalogPane extends FrameLayout {
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             Glass.roundClip(iv, Glass.dp(a, 16));
             cell.addView(iv, new FrameLayout.LayoutParams(-1, -1));
-            if (h.video) {
-                View play = Glass.circleOnPhoto(a, R.drawable.ic_play, 36);
-                cell.addView(play, new FrameLayout.LayoutParams(Glass.dp(a, 36), Glass.dp(a, 36), Gravity.BOTTOM | Gravity.END));
-                ((FrameLayout.LayoutParams) play.getLayoutParams()).setMargins(0, 0, Glass.dp(a, 8), Glass.dp(a, 8));
-                play.setClickable(false);
-            }
             LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(cellW, cellH);
             if (inRow > 0) l.leftMargin = gap;
             curRow.addView(cell, l);

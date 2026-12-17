@@ -321,15 +321,6 @@ abstract class DiscoverPart extends ScreensPart {
         bl.leftMargin = bl.bottomMargin = dp(10);
         pv.addView(badge, bl);
         c.addView(pv, new LinearLayout.LayoutParams(-1, ph));
-        FrameLayout play=Glass.circleOnPhoto(this,R.drawable.ic_play,44);
-        android.graphics.drawable.GradientDrawable disc=new android.graphics.drawable.GradientDrawable();
-        disc.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        disc.setColor(0x663E454C);disc.setStroke(dp(1),0x88FFFFFF);play.setBackground(disc);
-        play.setContentDescription(L.t("Предпросмотр"));
-        FrameLayout.LayoutParams pp=new FrameLayout.LayoutParams(dp(44),dp(44),Gravity.BOTTOM|Gravity.END);
-        pp.rightMargin=pp.bottomMargin=dp(12);pv.addView(play,pp);
-        play.setVisibility(View.GONE);
-        play.setOnClickListener(v->pv.performClick());
         TextView name=Glass.text(this,L.t("Загружаем…"),14,Glass.TEXT_2,false);
         name.setGravity(Gravity.CENTER);pv.addView(name,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
         Glass.press(pv);
@@ -341,12 +332,12 @@ abstract class DiscoverPart extends ScreensPart {
                 Collection.Pair p=list.get(Math.floorMod(today+shift,list.size()));
                 boolean solo=Collection.portrait(this,p);
                 name.setVisibility(View.GONE);badge.setVisibility(View.VISIBLE);
-                badge.setText(p.name);badge.setSingleLine(true);badge.setMaxWidth(pw-dp(96));
+                badge.setText(p.name);badge.setSingleLine(true);badge.setMaxWidth(pw-dp(24));
                 badge.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 Thumbs.load(this,solo&&p.phoneThumb!=null?p.phoneThumb:p.thumb,img,pw);
                 if(!solo)img.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-                play.setVisibility(View.VISIBLE);
-                pv.setContentDescription(p.name);pv.setOnClickListener(v->host.previewPair(p));
+                DownloadRing.add(pv,p);
+                pv.setContentDescription(p.name);pv.setOnClickListener(v->host.openCollection(p));
             };
             java.util.List<Collection.Pair> known=Collection.cached(this);
             if(!known.isEmpty())show.accept(known);
@@ -357,6 +348,15 @@ abstract class DiscoverPart extends ScreensPart {
             return c;
         }
 
+        FrameLayout play=Glass.circleOnPhoto(this,R.drawable.ic_play,44);
+        android.graphics.drawable.GradientDrawable disc=new android.graphics.drawable.GradientDrawable();
+        disc.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        disc.setColor(0x663E454C);disc.setStroke(dp(1),0x88FFFFFF);play.setBackground(disc);
+        play.setContentDescription(L.t("Предпросмотр"));
+        FrameLayout.LayoutParams pp=new FrameLayout.LayoutParams(dp(44),dp(44),Gravity.BOTTOM|Gravity.END);
+        pp.rightMargin=pp.bottomMargin=dp(12);pv.addView(play,pp);
+        play.setVisibility(View.GONE);
+        play.setOnClickListener(v->pv.performClick());
         boolean video = kind == 2;
         String dayKey = day + ":" + kind;
         java.util.function.Consumer<Sources.Hit> showHit = h -> {

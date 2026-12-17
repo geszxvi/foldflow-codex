@@ -507,14 +507,6 @@ abstract class LibraryPart extends DiscoverPart {
         boolean phone=Collection.portrait(this,p);
         long bytes=phone?p.phoneBytes:p.coverBytes+p.innerBytes;
         if(!phone)((android.widget.ImageView)t.getChildAt(0)).setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-        if(p.scene.isEmpty()){
-            View play=Glass.circleOnPhoto(this,R.drawable.ic_play,40);
-            play.setContentDescription(L.t("Предпросмотр")+" · "+p.name);
-            play.setOnClickListener(v->previewPair(p));
-            FrameLayout.LayoutParams pp=new FrameLayout.LayoutParams(dp(40),dp(40),Gravity.START|Gravity.BOTTOM);
-            pp.bottomMargin=pp.leftMargin=dp(6);
-            t.addView(play,pp);
-        }
         DownloadRing.add(t, p);
         cell.addView(t, new LinearLayout.LayoutParams(-1, tileH));
         TextView nm = Glass.text(this, p.name, 13, Glass.TEXT_2, false);
@@ -567,40 +559,6 @@ abstract class LibraryPart extends DiscoverPart {
         x.putExtra("item",item.id).putExtra("fresh",item.ready);
         startActivityForResult(x,REQ_APPLY_ITEM);
     }
-    static final int REQ_PREVIEW_PAIR=87;
-    void previewPair(Collection.Pair p){
-        forgetTransfer();
-        boolean phone=Collection.portrait(this,p);
-        long bytes=phone?p.phoneBytes:p.coverBytes+p.innerBytes;
-        String origin=Collection.origin(this,p);
-        for(Lib.Item it:Lib.all(this))if(origin.equals(it.origin)&&(it.kept||it.ready)){
-            Intent local=Lib.preview(this,it).putExtra("sequence",!phone).putExtra("pair_id",p.id)
-                    .putExtra("action_label",L.t("Применить"));
-            startActivityForResult(local,REQ_PREVIEW_PAIR);return;
-        }
-        String first=phone?p.phoneTeaser:p.coverPreview;
-        if(first==null||(!phone&&p.innerPreview==null)){
-            if(!Net.online(this)){Toast.makeText(this,Net.offlineText(),Toast.LENGTH_SHORT).show();return;}
-            Bg.run(()->{
-                Collection.cacheAt=0;
-                List<Collection.Pair> list=Collection.load(this);
-                runOnUiThread(()->{
-                    if(isDestroyed()||isFinishing()||!uiResumed)return;
-                    for(Collection.Pair x:list)if(x.id.equals(p.id)&&(phone?x.phoneTeaser!=null:x.coverPreview!=null&&x.innerPreview!=null)){
-                        previewPair(x);return;
-                    }
-                    Toast.makeText(this,L.t("Не удалось загрузить видео"),Toast.LENGTH_SHORT).show();
-                });
-            });
-            return;
-        }
-        Intent x=new Intent(this,PreviewActivity.class);
-        x.putExtra("name",p.name).putExtra("pair_id",p.id).putExtra("sequence",!phone)
-                .putExtra("cover_url",first).putExtra("inner_url",phone?null:p.innerPreview)
-                .putExtra("action_label",L.t("Скачать")+(bytes>0?" · "+mb(bytes):""));
-        startActivityForResult(x,REQ_PREVIEW_PAIR);
-    }
-
     private android.widget.GridView allGrid;
     String allAnchor="",allQuery="";
     boolean sortByName;

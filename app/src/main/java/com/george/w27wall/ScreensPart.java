@@ -329,7 +329,7 @@ abstract class ScreensPart extends HostBase {
         Lib.Item a=openingItem(Store.COVER,draft,lock),b=openingItem(Store.INNER,draft,lock);
         if(a==null||a.cover==null||b==null||b.inner==null){shot.play();return;}
         shot.stop();
-        FoldPlayer model=new FoldPlayer(this,a,b,null,null,null,adjustments.clone(),shot.homeUi()?2:1,shot);
+        FoldPlayer model=new FoldPlayer(this,a,b,null,null,adjustments.clone(),shot.homeUi()?2:1,shot);
         model.originalRole=screen;
         View stage=model.stage;
         float scale=frame.getScaleX();
@@ -344,7 +344,7 @@ abstract class ScreensPart extends HostBase {
         stage.setScaleX(scale);stage.setScaleY(scale);
         stage.setOnClickListener(v->stopOpening());
         dismissOpening=()->{
-            model.dispose();
+            model.pause();
             stage.animate().cancel();frame.animate().cancel();
             root.removeView(stage);
             frame.setAlpha(1f);frame.setScaleX(scale);frame.setScaleY(scale);
@@ -1013,11 +1013,11 @@ abstract class ScreensPart extends HostBase {
      * Жест, начатый на ряду, листает эффекты, а не страницу целиком.
      */
     View quickFxPager(java.util.List<View> pages) {
-        return effectPager(pages,prefs.getInt("qfx_page",0),
+        return effectPager(pages,prefs.getInt("qfx_page",0),6,
                 page->prefs.edit().putInt("qfx_page",page).apply());
     }
 
-    View effectPager(java.util.List<View> pages, int initial, java.util.function.IntConsumer onPage) {
+    View effectPager(java.util.List<View> pages, int initial, int dotGap, java.util.function.IntConsumer onPage) {
         int n = pages.size();
         LinearLayout wrap = new LinearLayout(this);
         wrap.setGravity(Gravity.CENTER_VERTICAL);
@@ -1032,7 +1032,7 @@ abstract class ScreensPart extends HostBase {
             g.setColor(0xFFFFFFFF);
             d.setBackground(g);
             LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(dp(5), dp(5));
-            if (i > 0) l.topMargin = dp(6);
+            if (i > 0) l.topMargin = dp(dotGap);
             dots.addView(d, l);
             dv[i] = d;
         }

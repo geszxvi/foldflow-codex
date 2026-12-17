@@ -21,7 +21,6 @@ public class PreviewActivity extends Activity {
         super.onCreate(state);
         Glass.edgeToEdge(this);
         Intent data=getIntent();
-        String pair=data.getStringExtra("pair_id");
         Lib.Item it=Lib.get(this,data.getStringExtra("item"));
         Lib.restoreDraft(data.getExtras(),it);
         Lib.Item a=it!=null?it:Lib.get(this,data.getStringExtra("cover_id"));
@@ -51,7 +50,7 @@ public class PreviewActivity extends Activity {
         name.setPadding(dp(8),0,0,0);
         head.addView(name,new LinearLayout.LayoutParams(0,-2,1));
         page.addView(head);
-        player=new FoldPlayer(this,a,b,u,v,pair,adjustments,overlay,null);
+        player=new FoldPlayer(this,a,b,u,v,adjustments,overlay,null);
         inside=state!=null&&state.getBoolean("inner")&&!both;
         if(fold){
             // The highlight only paints behind the labels. It cannot consume layout height.
@@ -97,19 +96,6 @@ public class PreviewActivity extends Activity {
         replay.setContentDescription(L.t("Повторить"));
         replay.setOnClickListener(x->choose(inside,both));actions.addView(replay);
         page.addView(actions,new LinearLayout.LayoutParams(-1,dp(56)));
-        if(pair!=null){
-            TextView get=Glass.pill(this,data.getStringExtra("action_label"),true);
-            get.setOnClickListener(x->{setResult(RESULT_OK,new Intent().putExtra("pair_id",pair));finish();});
-            FrameLayout footer=new FrameLayout(this);
-            footer.addView(get,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
-            footer.addOnLayoutChangeListener((v1,l,t,r,b1,ol,ot,or,ob)->{
-                int side=Math.max(0,(r-l-dp(440))/2);
-                if(footer.getPaddingLeft()!=side)footer.setPadding(side,0,side,0);
-            });
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
-            lp.topMargin=dp(16);
-            page.addView(footer,lp);
-        }
         page.setOnApplyWindowInsetsListener((view,in)->{
             Insets i=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
             page.setPadding(i.left+dp(18),i.top+dp(10),i.right+dp(18),i.bottom+dp(14));return in;
@@ -166,7 +152,7 @@ public class PreviewActivity extends Activity {
         if(player!=null){player.stage.requestLayout();player.stage.requestApplyInsets();}
     }
     @Override protected void onDestroy(){
-        if(player!=null)player.dispose();
+        if(player!=null)player.pause();
         super.onDestroy();
     }
 }

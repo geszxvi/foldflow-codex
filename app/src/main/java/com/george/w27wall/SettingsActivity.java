@@ -713,15 +713,6 @@ public class SettingsActivity extends SettingsPart {
             pickImageDone = null;
             return;
         }
-        if(req==REQ_PREVIEW_PAIR){
-            if(res==RESULT_OK&&data!=null){
-                String key=data.getStringExtra("pair_id");
-                for(Collection.Pair p:Collection.cached(this))if(p.id.equals(key)){
-                    openCollection(p);break;
-                }
-            }
-            return;
-        }
         if (req == REQ_APPLY_ITEM) {
             String id = data != null ? data.getStringExtra("item") : null;
             Lib.Item it = id != null ? Lib.get(this, id) : null;

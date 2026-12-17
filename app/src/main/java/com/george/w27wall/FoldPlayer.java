@@ -14,7 +14,6 @@ final class FoldPlayer {
     final Stage stage;
     final Panel cover,inner;
     final boolean fold,embedded;
-    final String pair;
     final float[] adjustments;
     final PhoneUi.Status status;
     final LiveShot original;
@@ -28,9 +27,9 @@ final class FoldPlayer {
     interface Progress { void set(float p); }
     Progress onProgress=p->{};
 
-    FoldPlayer(Activity host,Lib.Item a,Lib.Item b,String u,String v,String pair,
+    FoldPlayer(Activity host,Lib.Item a,Lib.Item b,String u,String v,
                float[] adjustments,int overlay,LiveShot original){
-        this.host=host;this.pair=pair;this.overlay=overlay;this.original=original;
+        this.host=host;this.overlay=overlay;this.original=original;
         this.adjustments=adjustments;embedded=original!=null;
         status=PhoneUi.Status.get(host);
         boolean hasA=a!=null||u!=null;
@@ -59,11 +58,6 @@ final class FoldPlayer {
         stage.cancel();
         if(cover!=null)cover.reset();
         if(inner!=null)inner.reset();
-    }
-    void dispose(){
-        pause();
-        if(cover!=null)cover.dispose();
-        if(inner!=null)inner.dispose();
     }
     void cycleUi(){
         overlay=(overlay+1)%3;
@@ -327,7 +321,6 @@ final class FoldPlayer {
                 if(old!=null)try{old.release();}catch(Exception ignored){}
             }
         }
-        File demo;
         Bitmap frame;
         boolean ready,started,failed,wanted,loading;
         int run;
@@ -379,7 +372,6 @@ final class FoldPlayer {
             Clip old=clip;clip=null;
             if(old!=null)UnfoldWallpaperService.media().post(old::release);
         }
-        void dispose(){if(demo!=null)demo.delete();}
         void fail(){
             failed=true;message.setText(L.t("Не удалось загрузить видео"));
             stage.cancel();
@@ -396,17 +388,11 @@ final class FoldPlayer {
             loading=true;
             int request=run;
             boolean local=item!=null;
-            File saved=demo;
             boolean movie=!local||slot.video();
             Bitmap known=frame;
             Bg.run(()->{
-                File temp=null;
                 try{
-                    File file=local?Lib.source(getContext(),item,slot):saved;
-                    if(!local&&pair!=null&&(file==null||!file.exists())){
-                        temp=File.createTempFile("ff-preview-",".mp4",host.getCacheDir());
-                        Catalog.download(url,temp,null);file=temp;
-                    }
+                    File file=local?Lib.source(getContext(),item,slot):null;
                     Bitmap pic=known;
                     if(pic==null&&local)pic=Lib.decode(movie?Lib.still(getContext(),item,slot,"start"):file,1440);
                     if(pic==null&&file!=null&&movie){
@@ -416,16 +402,12 @@ final class FoldPlayer {
                             pic=r.getScaledFrameAtTime(0,android.media.MediaMetadataRetriever.OPTION_CLOSEST,1024,1024);
                         }finally{r.release();}
                     }
-                    final File data=file,fresh=temp;
+                    final File data=file;
                     if(pic!=null)pic.prepareToDraw();
                     final Bitmap still=pic;
                     host.runOnUiThread(()->{
-                        if(request!=epoch||run!=request||!resumed){
-                            if(fresh!=null)fresh.delete();
-                            return;
-                        }
+                        if(request!=epoch||run!=request||!resumed)return;
                         loading=false;
-                        if(fresh!=null)demo=fresh;
                         frame=still;
                         if(frame!=null){
                             poster.setImageBitmap(frame);message.setText("");
@@ -442,7 +424,6 @@ final class FoldPlayer {
                         UnfoldWallpaperService.media().post(()->next.prepare(data,output));
                     });
                 }catch(Exception ex){
-                    if(temp!=null)temp.delete();
                     host.runOnUiThread(()->{if(run==request&&epoch==request)fail();});
                 }
             });

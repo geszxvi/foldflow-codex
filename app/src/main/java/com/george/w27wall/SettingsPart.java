@@ -613,7 +613,7 @@ abstract class SettingsPart extends LibraryPart {
 
     /** Same vertical paging gesture and dots as Quick effects, with separate selection. */
     View fxTabs(java.util.List<Fx> fx, String cur, SmoothBox box) {
-        int n=fx.size(), perPage=3;
+        int n=fx.size(), perPage=5;
         java.util.List<View> rows=new java.util.ArrayList<>();
         int firstPage=prefs.getInt("fx_settings_page",0);
         int[] last=new int[(n+perPage-1)/perPage];
@@ -636,7 +636,12 @@ abstract class SettingsPart extends LibraryPart {
         };
         for (int i = 0; i < n; i++) {
             Fx f = fx.get(i);
-            if(i%perPage==0)rows.add(new LinearLayout(this));
+            if(i%perPage==0){
+                LinearLayout row=new LinearLayout(this);
+                row.setWeightSum(perPage);
+                if(n>perPage)row.setPadding(dp(10),0,0,0);
+                rows.add(row);
+            }
             LinearLayout bar=(LinearLayout)rows.get(i/perPage);
             if(f.id.equals(cur)){firstPage=i/perPage;last[firstPage]=i;}
             FrameLayout cell = new FrameLayout(this);
@@ -647,9 +652,13 @@ abstract class SettingsPart extends LibraryPart {
             ImageView ic = Glass.icon(this, f.icon, 22);
             in.addView(ic);
             TextView lb = Glass.text(this, f.tab, 10, Glass.TEXT_2, false);
-            lb.setSingleLine(true);
+            lb.setMaxLines(1);
             lb.setGravity(Gravity.CENTER);
-            lb.setPadding(dp(2), dp(4), dp(2), 0);
+            lb.setPadding(dp(1),dp(4),dp(1),0);
+            lb.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            int maxSize=Math.round(lb.getTextSize());
+            lb.setAutoSizeTextTypeUniformWithConfiguration(Math.max(1,Math.round(maxSize*.8f)),
+                    maxSize,1,android.util.TypedValue.COMPLEX_UNIT_PX);
             in.addView(lb, new LinearLayout.LayoutParams(-1, -2));
             cell.addView(in, new FrameLayout.LayoutParams(-1, -2));
             View dot = fxDot();
@@ -670,14 +679,13 @@ abstract class SettingsPart extends LibraryPart {
                 last[idx/perPage]=idx;
             });
             LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(0,-2,1f);
-            if(i%perPage!=0)cl.leftMargin=dp(3);
             bar.addView(cell, cl);
         }
         paint[0].run();
         fxDotsPaint = paint[0];
         for (int i = 0; i < n; i++) if (fx.get(i).id.equals(cur)) { box.addView(panels[i], new FrameLayout.LayoutParams(-1, -2)); }
         box.setOpen(box.getChildCount() > 0, false);
-        View pager=effectPager(rows,firstPage,page->{
+        View pager=effectPager(rows,firstPage,8,page->{
             int idx=last[page];
             sel[0]=fx.get(idx).id;
             prefs.edit().putInt("fx_settings_page",page).putString("fx_tab",sel[0]).apply();
@@ -685,7 +693,7 @@ abstract class SettingsPart extends LibraryPart {
             box.swap(panels[idx]);
         });
         pager.setBackground(Glass.chrome(this,dp(24),false));
-        pager.setPadding(dp(7),dp(5),dp(5),dp(5));
+        pager.setPadding(dp(n>perPage?14:6),dp(5),dp(6),dp(5));
         return pager;
     }
 
