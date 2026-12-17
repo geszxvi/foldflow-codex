@@ -166,12 +166,14 @@ final class ScreenPreview {
         if (fw > W - dp(32)) { fw = W - dp(32); fh = Math.round(fw / asp); }
 
         // экран в настоящих пропорциях
-        FrameLayout frame = new FrameLayout(host);
-        frame.setBackground(Glass.chrome(host, dp(26), true));
-        frame.setPadding(dp(3), dp(3), dp(3), dp(3));
+        FrameLayout frame = pair ? new FoldShell(host,screen) : new FrameLayout(host);
         LiveShot shot = current = new LiveShot(host);
         shot.setBackgroundColor(0xFF0A0A0C);
-        Glass.roundClip(shot, dp(23));
+        if(!pair){
+            frame.setBackground(Glass.chrome(host, dp(26), true));
+            frame.setPadding(dp(3), dp(3), dp(3), dp(3));
+            Glass.roundClip(shot, dp(23));
+        }
         frame.addView(shot, new FrameLayout.LayoutParams(-1, -1));
         FrameLayout.LayoutParams fl = new FrameLayout.LayoutParams(fw, fh, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         fl.topMargin = topH+Math.max(0,H-barH-topH-fh)/2;
@@ -213,7 +215,9 @@ final class ScreenPreview {
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setPadding(dp(16), dp(28), dp(16), 0);
         View close = Glass.circle(host, R.drawable.ic_close, 40);
-        close.setOnClickListener(v -> close());
+        close.setOnClickListener(v -> {
+            if (dialog != null) dialog.cancel(); else close();
+        });
         top.addView(close);
         TextView title = Glass.text(host, Store.title(screen), 15, Glass.WHITE, false);
         title.setPadding(dp(12), 0, 0, 0);
@@ -545,13 +549,53 @@ final class ScreenPreview {
             });
             return;
         }
-        Dialog d=dialog=new Dialog(host,android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        // Keep Screens visible through the window while the preview fades in.
+        // Prepare the video immediately. Only the chrome follows the content.
+        android.graphics.drawable.ColorDrawable shade=new android.graphics.drawable.ColorDrawable(0xff000000);
+        shade.setAlpha(0);
+        root.setBackground(shade);
+        frame.setAlpha(.01f);
+        top.setAlpha(0); bar.setAlpha(0);
+        top.setTranslationY(-dp(6)); bar.setTranslationY(dp(12));
+        android.animation.ObjectAnimator dim=android.animation.ObjectAnimator.ofInt(shade,"alpha",0,255);
+        android.view.animation.PathInterpolator ease=new android.view.animation.PathInterpolator(.32f,0,.18f,1);
+        dim.setInterpolator(ease);
+        dim.setDuration(270);
+        Dialog d=dialog=new Dialog(host,android.R.style.Theme_Translucent_NoTitleBar_Fullscreen){
+            boolean leaving;
+            @Override public void cancel(){
+                if(leaving)return;
+                leaving=true;
+                if(!root.isAttachedToWindow() || host.isFinishing()){dismiss();return;}
+                dim.cancel();
+                frame.animate().cancel(); top.animate().cancel(); bar.animate().cancel();
+                root.animate().alpha(0).setDuration(210).setInterpolator(ease).withEndAction(this::dismiss).start();
+            }
+            @Override public boolean dispatchTouchEvent(android.view.MotionEvent e){
+                return leaving || super.dispatchTouchEvent(e);
+            }
+        };
         d.setContentView(root);
-        if (d.getWindow() != null) {
-            d.getWindow().setLayout(-1, -1);
-            d.getWindow().setWindowAnimations(android.R.style.Animation_Dialog);
+        android.view.Window window=d.getWindow();
+        if(window!=null){
+            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setLayout(-1,-1);
+            window.setWindowAnimations(0);
         }
-        d.setOnDismissListener(x->{pause();dialog=null;owner.previewClosed();});
+        d.setOnDismissListener(x->{
+            dim.cancel(); root.animate().cancel();
+            pause();dialog=null;owner.previewClosed();
+        });
+        root.addOnLayoutChangeListener(new View.OnLayoutChangeListener(){
+            @Override public void onLayoutChange(View v,int l,int t,int r,int b,int ol,int ot,int or,int ob){
+                root.removeOnLayoutChangeListener(this);
+                dim.start();
+                frame.animate().alpha(1).setDuration(310).setInterpolator(ease).start();
+                top.animate().alpha(1).translationY(0).setStartDelay(55).setDuration(270).setInterpolator(ease).start();
+                bar.animate().alpha(1).translationY(0).setStartDelay(75).setDuration(285).setInterpolator(ease).start();
+            }
+        });
         d.show();
     }
 }

@@ -73,18 +73,15 @@ final class FoldPlayer {
     final class Stage extends FrameLayout {
         final android.view.animation.PathInterpolator outE=new android.view.animation.PathInterpolator(.2f,0,0,1);
         final android.view.animation.PathInterpolator inOut=new android.view.animation.PathInterpolator(.45f,0,.15f,1);
-        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
         final float[] projection=new float[9];
         final Matrix leafTransform=new Matrix();
-        final Path coverOutline=new Path();
-        final android.graphics.drawable.GradientDrawable spine=gradient(0xff3a3a3e,0xffe6e6ea,0xff6e6e73);
+        final android.graphics.drawable.GradientDrawable crease=gradient(0x00000000,0x64000000,0x18ffffff,0x00ffffff);
         final android.graphics.drawable.GradientDrawable glint=gradient(0x00ffffff,0x30ffffff,0x00ffffff);
         ValueAnimator animation;
         float open,arrival,time;
         boolean entering,arrived,opening;
         Stage(){
             super(host);
-            spine.setCornerRadius(dp(3));
             setClipChildren(false);
         }
         private android.graphics.drawable.GradientDrawable gradient(int... colors){
@@ -148,10 +145,9 @@ final class FoldPlayer {
                 View v=getChildAt(i);v.layout(0,0,v.getMeasuredWidth(),v.getMeasuredHeight());
             }
             int w=inner.getWidth(),h=inner.getHeight(),half=w/2;
-            spine.setBounds(half-dp(4),dp(18),half+dp(1),h-dp(18));
+            int radius=Math.max(1,Math.round(h*.012f));
+            crease.setBounds(half-radius,0,half+radius,h);
             glint.setBounds(0,0,half/2,h);
-            coverOutline.rewind();
-            coverOutline.addRoundRect(0,0,w-half,h,dp(26),dp(26),Path.Direction.CW);
         }
         private void drawPanel(Canvas c,Panel p){
             c.save();c.translate((getWidth()-p.getWidth())*.5f,(getHeight()-p.getHeight())*.5f);
@@ -198,12 +194,8 @@ final class FoldPlayer {
             c.concat(leafTransform);
             c.translate(front?0:-half,-h*.5f);
             if(front){
-                c.clipPath(coverOutline);
                 drawChild(c,cover,getDrawingTime());
-                paint.setColor(0x33ffffff);
-                c.drawCircle((w-half)*.5f,dp(16),dp(4),paint);
-                paint.setColor(Color.BLACK);
-                c.drawCircle((w-half)*.5f,dp(16),dp(3),paint);
+                c.clipPath(cover.shell);
                 c.drawARGB((int)(255*Math.min(.7f,p*1.5f)),0,0,0);
                 if(time<850){
                     c.translate(-half+half*2.2f*seg(time,260,850),0);glint.draw(c);
@@ -214,13 +206,16 @@ final class FoldPlayer {
                 c.drawARGB((int)(255*.75f*(1-q)),0,0,0);
             }
             c.restore();
-            spine.setAlpha((int)(255*(1-seg(p,.6f,1))));spine.draw(c);
+            if(!front){
+                crease.setAlpha((int)(255*(1-seg(p,.55f,1))));
+                crease.draw(c);
+            }
             if(b<1)c.restore();
             c.restore();
         }
     }
 
-    final class Panel extends FrameLayout implements TextureView.SurfaceTextureListener {
+    final class Panel extends FoldShell implements TextureView.SurfaceTextureListener {
         final String role,url;
         final Lib.Item item;
         final float aspect;
@@ -279,14 +274,12 @@ final class FoldPlayer {
         boolean ready,started,failed,wanted,loading;
         int run;
         Panel(String role,Lib.Item item,String url){
-            super(host);
+            super(host,role);
             this.role=role;this.item=item;this.url=url;
             aspect=Store.aspect(getContext(),role);
             slot=item==null?null:item.slot(role);
-            int pad=dp(3);setPadding(pad,pad,pad,pad);
-            setBackground(Glass.chrome(getContext(),dp(26),true));
             FrameLayout glass=new FrameLayout(getContext());glass.setBackgroundColor(Color.BLACK);
-            Glass.roundClip(glass,dp(23));addView(glass,new LayoutParams(-1,-1));
+            addView(glass,new LayoutParams(-1,-1));
             content=new FrameLayout(getContext());glass.addView(content,new LayoutParams(-1,-1));
             video=new TextureView(getContext());
             video.setSurfaceTextureListener(this);

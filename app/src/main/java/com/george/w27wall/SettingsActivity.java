@@ -528,7 +528,7 @@ public class SettingsActivity extends SettingsPart {
             catalogPane.setInsets(insetTop, insetBottom);
             return catalogPane;
         }
-        ScrollView scroll = new ScrollView(this);
+        ScrollView scroll = "screens".equals(which) ? screensScroll() : new ScrollView(this);
         scroll.setClipToPadding(false);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setPadding(0, insetTop, 0, insetBottom);
@@ -604,9 +604,8 @@ public class SettingsActivity extends SettingsPart {
             buildLibrary(col, col, inner);
             return page;
         }
-        if ("screens".equals(which) && wideLayout()) {
-            // Всё на одном экране: отступы меньше, а макет подгоняется по высоте под оставшееся место
-            col.setPadding(side, dp(16), side, dp(108));
+        if ("screens".equals(which)) {
+            col.setPadding(side, dp(wideLayout() ? 16 : 20), side, 0);
             buildScreens(col);
             fitScreens(scroll, col);
             return scroll;
@@ -624,7 +623,6 @@ public class SettingsActivity extends SettingsPart {
             return page;
         }
         else if ("settings".equals(which)) buildSettings(col);
-        else buildScreens(col);
         return scroll;
     }
 

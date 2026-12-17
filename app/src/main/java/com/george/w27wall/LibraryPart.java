@@ -498,6 +498,10 @@ abstract class LibraryPart extends DiscoverPart {
      * Превью — пара кадров рядом, как у «Моих обоев». Нажатие — скачать и сразу окно «Применить».
      */
     View collectionCell(Collection.Pair p, int tileH) {
+        return collectionCell(p,tileH,false);
+    }
+
+    View collectionCell(Collection.Pair p, int tileH, boolean compact) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
         String th = !Store.foldable(this) && p.phoneThumb != null ? p.phoneThumb : p.thumb;
@@ -514,6 +518,7 @@ abstract class LibraryPart extends DiscoverPart {
         nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
         nm.setPadding(dp(4), dp(8), dp(4), 0);
         cell.addView(nm);
+        if(compact)return cell;
         TextView info=Glass.text(this,"",12,Glass.TEXT_3,false);
         info.setPadding(dp(4),dp(1),0,0);
         info.setSingleLine(true);
@@ -539,7 +544,7 @@ abstract class LibraryPart extends DiscoverPart {
         return cell;
     }
 
-    /** Вся коллекция — вложенная страница «Моих обоев»: выезжает справа, как «Все обои». */
+    /** Вся коллекция — вложенная страница каталога: выезжает справа, как «Все обои». */
     private final java.util.Map<View,Runnable> cardInfo=new java.util.IdentityHashMap<>();
     private static final java.util.Set<String> failedDownloads=new java.util.HashSet<>();
     private List<Lib.Item> statusSnapshot;
@@ -582,7 +587,7 @@ abstract class LibraryPart extends DiscoverPart {
         head.setPadding(side,dp(12),side,0);
         View back=Glass.circle(this,R.drawable.ic_back,44);
         back.setOnClickListener(v->onBackPressed());head.addView(back);
-        head.addView(Glass.title(this,"Fold Flow",24),new LinearLayout.LayoutParams(0,-2,1));
+        head.addView(Glass.title(this,L.t("Вся коллекция"),24),new LinearLayout.LayoutParams(0,-2,1));
         View find=Glass.circle(this,R.drawable.ic_search,42);
         View sort=Glass.circle(this,R.drawable.ic_sort,42);
         head.addView(find);head.addView(sort);outer.addView(head);

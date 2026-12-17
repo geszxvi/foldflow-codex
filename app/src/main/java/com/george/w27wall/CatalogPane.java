@@ -520,7 +520,7 @@ final class CatalogPane extends FrameLayout {
             }
             List<Collection.Pair> latest=new ArrayList<>(list);
             latest.sort(java.util.Comparator.comparingInt(p->p.order));
-            if(latest.size()>3)latest=latest.subList(0,3);
+            if(latest.size()>3)latest.subList(3,latest.size()).clear();
             showcaseGroup(wrap,L.t("Новинки"),latest,owner);
             java.util.Set<String> known=new java.util.HashSet<>();
             for(Lib.Item it:Lib.all(a)) if(it.kept||it.ready)known.add(it.origin);
@@ -530,9 +530,23 @@ final class CatalogPane extends FrameLayout {
                 java.util.Collections.rotate(suggested,java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR));
                 showcaseGroup(wrap,L.t("Рекомендуемое"),suggested.subList(0,Math.min(3,suggested.size())),owner);
             }
-            TextView all=Glass.pill(a,L.t("Вся коллекция")+"  ·  "+list.size()+"    ›",false);
-            all.setOnClickListener(v->owner.openSub("catalog_all"));
-            wrap.addView(all,lp(20));
+            LinearLayout all=owner.section(L.t("Вся коллекция"),String.valueOf(list.size()),
+                    ()->owner.openSub("catalog_all"));
+            int columns=gridW()>=Glass.dp(a,580)?4:2;
+            int width=(gridW()-Glass.dp(a,28)-Glass.dp(a,10)*(columns-1))/columns;
+            int height=Math.round(width*(Store.foldable(a)?.74f:1.75f));
+            List<Collection.Pair> sample=new ArrayList<>(list);
+            List<Collection.Pair> shown=suggested.subList(0,Math.min(3,suggested.size()));
+            sample.sort(java.util.Comparator.comparingInt(p->latest.contains(p)||shown.contains(p)?1:0));
+            List<View> cells=new ArrayList<>();
+            for(Collection.Pair pair:sample.subList(0,Math.min(columns,sample.size()))){
+                View cell=owner.collectionCell(pair,height,true);
+                cell.setTag("all:"+pair.id);
+                anchorViews.add(cell);
+                cells.add(cell);
+            }
+            all.addView(owner.cellRow(cells,columns),lp(10));
+            wrap.addView(all,lp(16));
             restorePosition();
         };
         List<Collection.Pair> initial=Collection.cached(a);

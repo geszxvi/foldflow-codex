@@ -36,26 +36,59 @@ abstract class ScreensPart extends HostBase {
     int mockFitH, lastMockH;
     boolean libFill;
 
-    /**
-     * Подогнать «Экраны» под высоту окна: перед первым кадром меряем, сколько не влезает (или сколько
-     * остаётся пустого места), и меняем только высоту макета. Порядок блоков не меняется.
-     */
+    // Let children (including the quick effects pager) own gestures when the page fits.
+    ScrollView screensScroll() {
+        ScrollView page = new ScrollView(this) {
+            private boolean overflow() {
+                return canScrollVertically(-1) || canScrollVertically(1);
+            }
+            @Override public boolean onInterceptTouchEvent(android.view.MotionEvent e) {
+                return overflow() && super.onInterceptTouchEvent(e);
+            }
+            @Override public boolean onTouchEvent(android.view.MotionEvent e) {
+                return overflow() && super.onTouchEvent(e);
+            }
+        };
+        page.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        return page;
+    }
+
     void fitScreens(ScrollView scroll, LinearLayout col) {
-        scroll.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
-            int tries;
+        // Use the dock's actual top. A fixed spacer created scrollable blank space.
+        android.view.ViewTreeObserver.OnPreDrawListener fit = new android.view.ViewTreeObserver.OnPreDrawListener() {
+            int lastWidth, lastHeight, tries;
             @Override public boolean onPreDraw() {
+                if (scroll != currentPage || dock == null || dock.getHeight() == 0) return true;
                 int view = scroll.getHeight() - scroll.getPaddingTop() - scroll.getPaddingBottom();
-                if (view <= 0 || col.getHeight() <= 0 || lastMockH <= 0) return true;
-                int diff = col.getHeight() - view;           // > 0 — не влезает, < 0 — есть свободное место
-                if (Math.abs(diff) <= dp(4) || ++tries > 2) {
-                    scroll.getViewTreeObserver().removeOnPreDrawListener(this);
-                    return true;
+                if (view <= 0 || col.getHeight() <= 0) return true;
+                int dockSpace = Math.max(0, scroll.getHeight() - scroll.getPaddingBottom() - dock.getTop());
+                int content = col.getHeight() - col.getPaddingBottom();
+                int free = view - dockSpace - content;
+                int gap = free < 0 ? dp(12) : Math.min(dp(12), free);
+                if (col.getPaddingBottom() != dockSpace + gap) {
+                    col.setPadding(col.getPaddingLeft(), col.getPaddingTop(), col.getPaddingRight(), dockSpace + gap);
+                    return false;
                 }
-                int want = Math.max(dp(150), Math.min(dp(560), lastMockH - diff));
-                if (want == lastMockH) { scroll.getViewTreeObserver().removeOnPreDrawListener(this); return true; }
+                if (free >= 0 && scroll.getScrollY() != 0) scroll.scrollTo(0, 0);
+                if (!wideLayout() || lastMockH <= 0) return true;
+                // Keep the existing wide-screen fit, with a minimum readable preview height.
+                if (lastWidth != scroll.getWidth() || lastHeight != view - dockSpace) {
+                    lastWidth = scroll.getWidth(); lastHeight = view - dockSpace; tries = 0;
+                }
+                int want = Math.max(dp(150), Math.min(dp(560), lastMockH + free - dp(12)));
+                if (want == lastMockH || tries >= 2 || want == mockFitH) return true;
+                tries++;
                 mockFitH = want;
                 refreshMock();
-                return false;                                 // этот кадр пропускаем — покажем уже подогнанный
+                return false;
+            }
+        };
+        scroll.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) {
+                v.getViewTreeObserver().addOnPreDrawListener(fit);
+            }
+            @Override public void onViewDetachedFromWindow(View v) {
+                v.getViewTreeObserver().removeOnPreDrawListener(fit);
             }
         });
     }
@@ -267,7 +300,7 @@ abstract class ScreensPart extends HostBase {
     }
     void previewClosed(){
         preview=null;
-        if(!isFinishing()&&!isDestroyed())refreshMock();
+        // Applying a wallpaper refreshes the mock separately. Closing a preview keeps its live views.
     }
     java.util.List<Runnable> fxPaints;
 
