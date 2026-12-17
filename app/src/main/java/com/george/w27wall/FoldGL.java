@@ -12,15 +12,32 @@ import android.os.HandlerThread;
 import android.os.Looper;
 import android.view.Surface;
 import android.view.TextureView;
-import java.util.concurrent.atomic.AtomicBoolean;
+import android.view.Choreographer;
 import static android.opengl.EGL14.*;
 
 /** One EGL context per folding preview. TextureView keeps the preview controls above the scene. */
 final class FoldGL extends TextureView implements TextureView.SurfaceTextureListener {
     static final String ENABLED="diag_fold_gl";
+    // Samsung regional model IDs. A Fold8, Flip or a similar display ratio isn't sufficient.
+    static boolean supported(){
+        if(!"samsung".equalsIgnoreCase(android.os.Build.MANUFACTURER))return false;
+        String id=android.os.Build.MODEL.trim().toUpperCase(java.util.Locale.ROOT);
+        if(id.endsWith("/DS"))id=id.substring(0,id.length()-3);
+        return switch(id){
+            case "SM-F976B","SM-F976BE","SM-F976U","SM-F976U1","SM-F976W","SM-F976Z",
+                 "SM-F976Q","SM-F976C","SM-F976N","SM-F9760","SM-F9760V","SCG39","SC-56G" -> true;
+            default -> false;
+        };
+    }
+    static boolean enabled(Context context){
+        return supported() && Store.foldable(context) && Store.prefs(context).getBoolean(ENABLED,true);
+    }
+
     interface Listener {
         void outputs(Surface outer, Surface inner);
         void firstFrame();
+        void startInner();
+        void unfolded();
         void unavailable();
     }
     private final Listener listener;
@@ -28,9 +45,14 @@ final class FoldGL extends TextureView implements TextureView.SurfaceTextureList
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final HandlerThread thread=new HandlerThread("Fold preview GL");
     private Handler gpu;
-    private final AtomicBoolean queued=new AtomicBoolean();
+    // Only the EGL looper owns the clock and pending frame. A decoder notification
+    // invalidates its texture, it never submits a second pose for the same refresh.
+    private Choreographer clock;
+    private final Choreographer.FrameCallback tick=this::drawFrame;
+    private boolean pending,turning,innerSent;
+    private long startNanos, durationNanos;
     private volatile boolean closed,failed;
-    private volatile float open;
+    private float open;
     private volatile int width,height;
     private final int inset;
     private boolean uploaded,reported;
@@ -53,12 +75,14 @@ final class FoldGL extends TextureView implements TextureView.SurfaceTextureList
         gpu.post(()->{
             if(closed||failed)return;
             try{task.run();}
-            catch(RuntimeException | OutOfMemoryError error){
-                android.util.Log.w("FoldPreview","GL preview unavailable",error);
-                failed=true;
-                ui.post(()->{if(!closed)listener.unavailable();});
-            }
+            catch(RuntimeException | OutOfMemoryError error){fail(error);}
         });
+    }
+
+    private void fail(Throwable error){
+        android.util.Log.w("FoldPreview","GL preview unavailable",error);
+        failed=true;
+        ui.post(()->{if(!closed)listener.unavailable();});
     }
 
     @Override public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){
@@ -66,6 +90,7 @@ final class FoldGL extends TextureView implements TextureView.SurfaceTextureList
         width=w;height=h;
         thread.start();gpu=new Handler(thread.getLooper());
         runOnGL(()->{
+            clock=Choreographer.getInstance();
             display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
             int[] version=new int[2];
             if(display==EGL_NO_DISPLAY||!eglInitialize(display,version,0,version,1))throw new IllegalStateException("EGL display");
@@ -95,21 +120,51 @@ final class FoldGL extends TextureView implements TextureView.SurfaceTextureList
         });
     }
 
-    void pose(float progress){
-        open=progress;
-        redraw();
-    }
-    private void redraw(){
-        if(!queued.compareAndSet(false,true))return;
+    void unfold(){
+        float scale=android.os.Build.VERSION.SDK_INT>=33
+                ? android.animation.ValueAnimator.getDurationScale()
+                : (android.animation.ValueAnimator.areAnimatorsEnabled()?1f:0f);
         runOnGL(()->{
-            queued.set(false);
-            if(!uploaded)return;
-            scene.render(width,height,inset,open);
-            if(!eglSwapBuffers(display,window))throw new IllegalStateException("EGL swap");
+            if(turning||open>=1)return;
+            startNanos=-1;
+            durationNanos=(long)(1_300_000_000L*(double)scale);
+            turning=true;
+            redraw();
         });
     }
+    private void redraw(){
+        if(pending||!uploaded||closed||failed)return;
+        pending=true;
+        clock.postFrameCallback(tick);
+    }
+    private void drawFrame(long frameNanos){
+        pending=false;
+        if(closed||failed)return;
+        try{
+            if(turning){
+                if(startNanos<0)startNanos=frameNanos;
+                double t=durationNanos<=0 ? 1 : Math.min(1,(frameNanos-startNanos)/(double)durationNanos);
+                // Smooth angular acceleration, with no speed jump at the edge-on view.
+                open=(float)(.5-.5*Math.cos(Math.PI*t));
+                if(!innerSent && open>=.15f){
+                    innerSent=true;
+                    ui.post(()->{if(!closed&&!failed)listener.startInner();});
+                }
+            }
+            scene.render(width,height,inset,open);
+            if(!eglSwapBuffers(display,window))throw new IllegalStateException("EGL swap");
+            if(turning){
+                if(open<1)redraw();
+                else{
+                    turning=false;
+                    ui.post(()->{if(!closed&&!failed)listener.unfolded();});
+                }
+            }
+        }catch(RuntimeException | OutOfMemoryError error){fail(error);}
+    }
     @Override public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){
-        width=w;height=h;redraw();
+        width=w;height=h;
+        runOnGL(this::redraw);
     }
     @Override public void onSurfaceTextureUpdated(SurfaceTexture t){
         if(!reported&&!closed&&!failed){
@@ -123,6 +178,7 @@ final class FoldGL extends TextureView implements TextureView.SurfaceTextureList
         // Decoder releases were enqueued by FoldPlayer.pause() before removal.
         UnfoldWallpaperService.media().post(()->gpu.post(()->{
             try{
+                if(clock!=null)clock.removeFrameCallback(tick);
                 if(scene!=null)scene.release();
                 if(display!=EGL_NO_DISPLAY){
                     eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);

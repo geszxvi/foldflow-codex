@@ -49,6 +49,17 @@ final class FoldPlayer {
                     rendered=true;advance();
                 });
             }
+            public void startInner(){
+                if(resumed&&active==cover){
+                    active=inner;
+                    inner.start();
+                }
+            }
+            public void unfolded(){
+                if(!resumed)return;
+                stage.open=1;
+                finishWhenReady();
+            }
             public void unavailable(){if(resumed)onGpuFailure.run();}
         }):null;
         if(gl==null){
@@ -139,11 +150,8 @@ final class FoldPlayer {
                 time=(float)x.getAnimatedValue();
                 arrival=outE.getInterpolation(seg(time,150,700));
                 open=inOut.getInterpolation(seg(time,850,2150));
-                if(gl!=null){
-                    gl.setAlpha(Math.max(.01f,arrival));
-                    if(opening)gl.pose(open);
-                }
-                invalidate();
+                if(gl!=null)gl.setAlpha(Math.max(.01f,arrival));
+                else invalidate();
                 if(!opening){
                     if(time>=380&&!cover.started)cover.start();
                     if(time>=850){arrived=true;openWhenReady();}
@@ -162,7 +170,8 @@ final class FoldPlayer {
         void openWhenReady(){
             if(!arrived||!coverDone||opening||!resumed)return;
             opening=true;
-            animateTime(850,2150);
+            if(gl!=null)gl.unfold();
+            else animateTime(850,2150);
         }
         @Override protected void onMeasure(int ws,int hs){
             if(gl!=null){super.onMeasure(ws,hs);return;}

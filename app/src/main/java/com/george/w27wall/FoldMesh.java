@@ -13,6 +13,7 @@ final class FoldMesh {
     static final int METAL=0, BLACK=1, GLASS=2, KEY=3, BAND=4;
     final FloatBuffer data;
     final int count;
+    int firstVertex;
 
     private FoldMesh(Builder b){
         count=b.size/STRIDE;

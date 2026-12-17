@@ -120,7 +120,7 @@ final class ScreenPreview {
     private void previewOpening(FrameLayout root,View frame,LiveShot shot,String screen,
                                 Lib.Item draft,boolean lock,float[] adjustments,int topInset,int bottom){
         previewOpening(root,frame,shot,screen,draft,lock,adjustments,topInset,bottom,
-                prefs.getBoolean(FoldGL.ENABLED,false));
+                FoldGL.enabled(host));
     }
     private void previewOpening(FrameLayout root,View frame,LiveShot shot,String screen,
                                 Lib.Item draft,boolean lock,float[] adjustments,int topInset,int bottom,boolean useGL){

@@ -144,6 +144,7 @@ final class FoldScene {
             outside=FoldMesh.screen(true,true), left=FoldMesh.screen(true,false),
             right=FoldMesh.screen(false,false);
     private final int program=glCreateProgram();
+    private final int[] geometry=new int[1];
     private final int rotation,centre,texMatrix,isMovie,area,size,lens,light,projection;
     final Feed cover,inner;
     FoldScene(Handler handler,Runnable redraw,float[] adjustments){
@@ -161,7 +162,7 @@ final class FoldScene {
         projection=loc("projection");light=loc("light");
         glUniform1i(loc("movie"),0);glUniform1i(loc("still"),1);glUniform1i(loc("overlay"),2);
         for(int i=0;i<3;i++)glUniform3fv(loc("a"+i),1,adjustments,3*i);
-        for(int i=0;i<4;i++)glEnableVertexAttribArray(i);
+        uploadGeometry(base,lid,outside,left,right);
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LEQUAL);
         glClearColor(0,0,0,0);
@@ -187,13 +188,29 @@ final class FoldScene {
         glTexParameteri(target,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
         return id[0];
     }
+    // The hinge angle changes, but the rigid meshes do not. Keep one interleaved VBO
+    // and one attribute layout bound for the lifetime of this private EGL context.
+    private void uploadGeometry(FoldMesh... parts){
+        int stride=FoldMesh.STRIDE*4,vertices=0;
+        for(FoldMesh mesh:parts){
+            mesh.firstVertex=vertices;
+            vertices+=mesh.count;
+        }
+        glGenBuffers(1,geometry,0);
+        glBindBuffer(GL_ARRAY_BUFFER,geometry[0]);
+        glBufferData(GL_ARRAY_BUFFER,vertices*stride,null,GL_STATIC_DRAW);
+        for(FoldMesh mesh:parts){
+            mesh.data.position(0);
+            glBufferSubData(GL_ARRAY_BUFFER,mesh.firstVertex*stride,mesh.count*stride,mesh.data);
+        }
+        for(int i=0;i<4;i++)glEnableVertexAttribArray(i);
+        glVertexAttribPointer(0,3,GL_FLOAT,false,stride,0);
+        glVertexAttribPointer(1,3,GL_FLOAT,false,stride,12);
+        glVertexAttribPointer(2,2,GL_FLOAT,false,stride,24);
+        glVertexAttribPointer(3,1,GL_FLOAT,false,stride,32);
+    }
     private void draw(FoldMesh mesh){
-        int stride=FoldMesh.STRIDE*4;
-        mesh.data.position(0);glVertexAttribPointer(0,3,GL_FLOAT,false,stride,mesh.data);
-        mesh.data.position(3);glVertexAttribPointer(1,3,GL_FLOAT,false,stride,mesh.data);
-        mesh.data.position(6);glVertexAttribPointer(2,2,GL_FLOAT,false,stride,mesh.data);
-        mesh.data.position(8);glVertexAttribPointer(3,1,GL_FLOAT,false,stride,mesh.data);
-        glDrawArrays(GL_TRIANGLES,0,mesh.count);
+        glDrawArrays(GL_TRIANGLES,mesh.firstVertex,mesh.count);
     }
 
     void render(int w,int h,int inset,float open){
@@ -206,26 +223,31 @@ final class FoldScene {
         double turn=yaw+Math.PI*(1-open);
         float c=(float)Math.cos(turn),s=(float)Math.sin(turn);
         float rc=(float)Math.cos(yaw),rs=(float)Math.sin(yaw);
-        float minX=-FoldMesh.HALF*Math.max(0,c)-FoldMesh.DEPTH*s;
+        // A hard max(0,cos) snapped the camera velocity as the edge crossed the hinge.
+        // Blend the projected silhouette through that point, preserving both endpoints.
+        float extent=.5f*(c+(float)Math.sqrt(c*c+.04f*s*s));
+        float minX=-FoldMesh.HALF*extent-FoldMesh.DEPTH*s;
         float maxX=FoldMesh.HALF*rc-FoldMesh.DEPTH*rs;
         glUniform1f(centre,(minX+maxX)*.5f);
-        inner.bind(false);
-        glUniform2f(rotation,rc,rs);
-        draw(base);
-        glUniform1f(light,.1f+.9f*Math.min(1,Math.max(0,(open-.17f)/.72f)));
-        draw(right);
+        // Near leaf first, so depth testing can skip covered wallpaper fragments.
+        boolean front=c<=0;
+        if(front)cover.bind(true);
+        else inner.bind(false);
         glUniform2f(rotation,c,s);
+        float brightness=.1f+.9f*Math.min(1,Math.max(0,(open-.17f)/.72f));
+        glUniform1f(light,front?1:brightness);
+        draw(front?outside:left);
         draw(lid);
-        if(c>0)draw(left);
-        else{
-            cover.bind(true);
-            glUniform1f(light,1);
-            draw(outside);
-        }
+        if(front)inner.bind(false);
+        glUniform2f(rotation,rc,rs);
+        glUniform1f(light,brightness);
+        draw(right);
+        draw(base);
         if(glGetError()!=GL_NO_ERROR)throw new IllegalStateException("Fold render");
     }
     void release(){
         cover.release();inner.release();
+        glDeleteBuffers(1,geometry,0);
         glDeleteProgram(program);
     }
 }
