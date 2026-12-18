@@ -149,7 +149,7 @@ public class UnfoldWallpaperService extends WallpaperService {
         private void primeStart() {
             if (!quick || visible || retired || item == null || reverseMode
                     || Store.saving(UnfoldWallpaperService.this, prefs)) return;
-            if (player == null && !preparing) {
+            if (player == null && backup == null && !preparing) {
                 prepareVideo(Lib.source(UnfoldWallpaperService.this, item, slot));
             } else if (prepared && !atStart && !isPlayingSafe()) {
                 try {
@@ -204,6 +204,8 @@ public class UnfoldWallpaperService extends WallpaperService {
             @Override
             public void onReceive(Context c, Intent i) {
                 if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
+                    displayOff = true;
+                    pendingPlay = false;
                     pausePlayer();
                     // Первый кадр анимации кладём, только если при следующем включении она действительно начнётся
                     // (разблокировка, «всегда», свои обои блокировки). Иначе — финальный кадр: раньше экран мог
@@ -218,6 +220,7 @@ public class UnfoldWallpaperService extends WallpaperService {
                     if (hasLock()) main.postDelayed(() -> { loadedSig = null; loadItem(); }, 700);
                     hingeRate(android.hardware.SensorManager.SENSOR_DELAY_NORMAL);   // экран погашен — датчик реже
                 } else if (Intent.ACTION_SCREEN_ON.equals(i.getAction())) {
+                    displayOff = false;
                     hingeRate(android.hardware.SensorManager.SENSOR_DELAY_FASTEST);
                     log(L.t("экран включён"));
                     if (hasLock()) loadItem();
@@ -256,7 +259,7 @@ public class UnfoldWallpaperService extends WallpaperService {
                 if (player == null || !prepared) return;
                 try {
                     if (!player.isPlaying()) {
-                        if (visible && sample != null && SystemClock.elapsedRealtime() - sample.start < 600)
+                        if (visible && expectingVideo)
                             main.postDelayed(this, 16);
                         else { finishSample(); gl.post(() -> kickFx()); }
                         return;
@@ -264,6 +267,15 @@ public class UnfoldWallpaperService extends WallpaperService {
                     adjustRate(SystemClock.elapsedRealtime());
                     int stop = stopPoint();
                     if (!reverseMode && stop < player.getDuration() - 30 && player.getCurrentPosition() >= stop) {
+                        // Never let an old position returned just after seek cancel this launch.
+                        if (delivered == frameBase && SystemClock.uptimeMillis() - watchStart < 350) {
+                            main.postDelayed(this, 16);
+                            return;
+                        }
+                        if (delivered == frameBase || (delivered - frameBase < 2 && stop > 500 && SystemClock.uptimeMillis() - watchStart > 350)) {
+                            recoverPlayer("нет смены кадров до остановки"); return;
+                        }
+                        stopWatch();
                         player.pause();
                         finishSample();
                         // видео встало: кадров от ролика больше нет — разбудить цикл эффектов (искры, параллакс)
@@ -350,7 +362,7 @@ public class UnfoldWallpaperService extends WallpaperService {
         /** Экран готовили к анимации, а она так и не началась — возвращаем обычный кадр. */
         private void disarm(long armed, boolean last) {
             if (armAt != armed || lastPlayAt >= armed) return;
-            if (pendingPlay && !last) return;                // видео ещё готовится — подождём
+            if (expectingVideo || (pendingPlay && (!last || preparing || recoveries > 0))) return;                // видео ещё готовится — подождём
             armAt = 0;
             if (last && pendingPlay && !isPlayingSafe()) pendingPlay = false;   // так и не запустилось — не ждём
             gl.post(() -> {
@@ -465,10 +477,8 @@ public class UnfoldWallpaperService extends WallpaperService {
             }
             // превью-экземпляр стал виден — теперь можно готовить видео;
             // и для обычных обоев: если плеер потерян (отобран системой, ошибка) — поднимаем заново
-            if (player == null && !preparing && !reverseMode && item != null && slot != null && slot.video()
-                    && (isPreview() || SystemClock.elapsedRealtime() - recoverAt > 1500)) {
+            if (player == null && backup == null && !preparing && !reverseMode && item != null && slot != null && slot.video()) {
                 if (!isPreview()) log(L.t("плеер восстановлен при показе"));
-                recoverAt = SystemClock.elapsedRealtime();
                 prepareVideo(Lib.source(UnfoldWallpaperService.this, item, slot));
             }
             boolean once = playOnceAt > 0 && SystemClock.elapsedRealtime() - playOnceAt < 15000;
@@ -483,7 +493,6 @@ public class UnfoldWallpaperService extends WallpaperService {
             main.removeCallbacks(restGuard);
             main.postDelayed(restGuard, 3000);
             main.removeCallbacks(aliveGuard);
-            lastPos = -1;
             main.postDelayed(aliveGuard, 2500);
         }
 
@@ -492,7 +501,7 @@ public class UnfoldWallpaperService extends WallpaperService {
          * снова никто не собирается — тогда плеер стоял бы на случайном промежуточном кадре. Ставим кадр остановки.
          */
         private void settleInterrupted() {
-            if (reverseMode || player == null || !prepared || isPlayingSafe()) return;
+            if (expectingVideo || reverseMode || player == null || !prepared || isPlayingSafe()) return;
             if (quick && atStart) {
                 if (armAt == 0) gl.post(() -> showStill(false));
                 return;
@@ -536,6 +545,7 @@ public class UnfoldWallpaperService extends WallpaperService {
             if (!rev.exists()) return false;
             releasePlayer();
             reverseMode = true;
+            recoveries = 0;
             gl.post(() -> showStill(false));                 // обратный ролик начинается с кадра остановки
             pendingPlay = true;
             pendingAt = SystemClock.elapsedRealtime();
@@ -596,6 +606,9 @@ public class UnfoldWallpaperService extends WallpaperService {
             loadedSig = sig;
             long t0 = SystemClock.uptimeMillis();
             releasePlayer();
+            recoveries = 0;
+            reverseMode = false;
+            videoFile = null;
 
             slot = sl;
             item = slot == null ? null : it;
@@ -719,29 +732,133 @@ public class UnfoldWallpaperService extends WallpaperService {
         private final java.util.concurrent.atomic.AtomicInteger latestGen = new java.util.concurrent.atomic.AtomicInteger();
         private MediaPlayer mediaOwned;                       // только в потоке плееров: последний созданный плеер этого экземпляра
 
-        private long recoverAt;
-        private int recoverCount;
+        // Per visible playback request, independent of the UI watchdog.
+        private volatile boolean expectingVideo;
+        private int recoveries;
+        private volatile int delivered;
+        private int frameBase;
+        private long watchStart;
+        private volatile long videoAt;
+        private volatile SilentVideo backup;
+        private File videoFile;
+        private boolean displayOff;
 
-        /** Плеер сломался: освобождаем и готовим заново (не чаще раза в 1,5 с, чтобы не зациклиться). */
+        private void videoIssue(String why) {
+            String detail = screen + " · " + why + " · frames=" + (delivered - frameBase);
+            W27App.ev(detail);
+            Bg.run(() -> {
+                String music = "?";
+                try {
+                    android.media.AudioManager audio = getSystemService(android.media.AudioManager.class);
+                    music = Boolean.toString(audio.isMusicActive());
+                } catch (RuntimeException ignored) { }
+                Store.log(UnfoldWallpaperService.this, detail + " · music=" + music);
+            });
+        }
+
+        private boolean canRecover() {
+            return visible && !retired && !displayOff && item != null && slot != null &&
+                    slot.video() && !Store.saving(UnfoldWallpaperService.this, prefs);
+        }
+
+        private final Runnable videoCheck = new Runnable() {
+            @Override public void run() {
+                if (!expectingVideo || !visible || retired || displayOff) return;
+                long now = SystemClock.uptimeMillis();
+                long gap = now - Math.max(watchStart, videoAt);
+                if ((delivered - frameBase < 2 && now - watchStart >= 850) ||
+                        gap >= 900 || (backup == null && !isPlayingSafe() && gap >= 350)) {
+                    recoverPlayer("нет новых кадров " + gap + " мс");
+                    return;
+                }
+                main.postDelayed(this, 200);
+            }
+        };
+
+        private void watchVideo() {
+            main.removeCallbacks(prepareCheck);
+            main.removeCallbacks(videoCheck);
+            frameBase = delivered;
+            watchStart = SystemClock.uptimeMillis();
+            expectingVideo = true;
+            main.postDelayed(videoCheck, 600);
+        }
+
+        private void stopWatch() {
+            expectingVideo = false;
+            main.removeCallbacks(videoCheck);
+            main.removeCallbacks(prepareCheck);
+        }
+
+        private final Runnable prepareCheck = () -> {
+            if (pendingPlay && visible && !displayOff && !prepared && backup == null)
+                recoverPlayer("тайм-аут подготовки");
+        };
+
         private void recoverPlayer(String why) {
-            if (item == null || slot == null || !slot.video()) return;
-            long now = SystemClock.elapsedRealtime();
-            if (now - recoverAt < 1500) {
-                if (++recoverCount > 5) { log(L.t("плеер не восстанавливается: ") + why); releasePlayer(); return; }
-            } else recoverCount = 0;
-            recoverAt = now;
-            log(L.t("восстановление плеера: ") + why);
-            reverseMode = false;
+            if (retired || item == null || slot == null || !slot.video()) return;
+            boolean requested = pendingPlay || expectingVideo;
+            boolean reverse = reverseMode;
+            File file = videoFile;
+            videoIssue(why);
             releasePlayer();
-            boolean st = pendingPlay;
-            gl.post(() -> showStill(st));
-            prepareVideo(Lib.source(UnfoldWallpaperService.this, item, slot));
+            reverseMode = false;
+            pendingPlay = false;
+            if (!requested || !canRecover() || ++recoveries > 2) {
+                if (requested && !visible && !displayOff) pendingPlay = true;
+                gl.post(() -> { awaitFrame = false; showStill(false); });
+                return;
+            }
+            if (file == null) file = Lib.source(UnfoldWallpaperService.this, item, slot);
+            final File source = file;
+            int gen = playerGen;
+            if (recoveries == 1) {
+                // A failed player may be muted but still tied to an audio route.
+                // Keep using the exact same video surface, crop, stop setting and speed.
+                boolean half = !reverse && !"end".equals(prefs.getString(Store.KEY_HOLD, "end"));
+                float speed = Store.speed(prefs);
+                Handler worker = media();
+                SilentVideo video = new SilentVideo(worker, error -> main.postDelayed(() -> {
+                    if (retired || gen != playerGen || backup == null) return;
+                    if (error != null || delivered == frameBase) {
+                        recoverPlayer("video-only · " + (error == null ? "нет кадра" : error));
+                        return;
+                    }
+                    stopWatch();
+                    backup = null;
+                    reverseMode = false;
+                    gl.post(() -> { if (reverse) showStill(true); kickFx(); });
+                    log(screen + " · video-only OK");
+                    videoFile = null;
+                }, 80));
+                backup = video;
+                reverseMode = reverse;
+                watchVideo();
+                lastPlayAt = SystemClock.elapsedRealtime();
+                gl.post(() -> awaitFrame = true);
+                worker.post(() -> {
+                    if (gen == latestGen.get()) video.start(source, videoSurface, speed, half);
+                    else video.close();
+                });
+            } else {
+                // One delayed rebuild if another app was temporarily using the decoder.
+                pendingPlay = true;
+                pendingAt = SystemClock.elapsedRealtime();
+                physicalAt = 0;
+                main.postDelayed(() -> {
+                    if (gen != playerGen || !pendingPlay || !canRecover()) return;
+                    reverseMode = reverse;
+                    prepareVideo(source);
+                    tryPlay();
+                }, 450);
+            }
         }
 
         private volatile boolean preparing;
 
         private void prepareVideo(File f) {
-            if (retired) return;
+            if (retired || backup != null) return;
+            videoFile = f;
             preparing = true;
             String candidate = quick && !reverseMode ? item.origin : null;
             long begin = SystemClock.elapsedRealtime();
@@ -753,7 +870,11 @@ public class UnfoldWallpaperService extends WallpaperService {
                 // иначе новый падает с IllegalStateException («не удалось открыть видео»)
                 if (mediaOwned != null) { try { mediaOwned.release(); } catch (Throwable ignored) { } mediaOwned = null; }
                 Surface surf = videoSurface;                 // берём уже в фоне — к этому времени GL обычно готов
-                MediaPlayer m = new MediaPlayer();
+                MediaPlayer m;
+                try { m = new MediaPlayer(); } catch (RuntimeException e) {
+                    main.post(() -> openFailed(gen, candidate, f, e));
+                    return;
+                }
                 mediaOwned = m;
                 try {
                     long length = f.length();
@@ -765,6 +886,8 @@ public class UnfoldWallpaperService extends WallpaperService {
                     m.setLooping(false);
                     m.setOnPreparedListener(x -> main.post(() -> {
                         if (gen != playerGen || player != x) return;
+                        preparing = false;
+                        main.removeCallbacks(prepareCheck);
                         prepared = true;
                         atStart = quick;
                         sourceLength = optimizedFile ? (length == 7007205L ? 7677642L : 2593130L) : length;
@@ -792,6 +915,11 @@ public class UnfoldWallpaperService extends WallpaperService {
                     });
                     m.setOnCompletionListener(x -> main.post(() -> {
                         if (gen != playerGen) return;
+                        if (expectingVideo && delivered == frameBase) {
+                            recoverPlayer("завершено без кадров");
+                            return;
+                        }
+                        stopWatch();
                         if (!reverseMode) { finishSample(); gl.post(() -> kickFx()); return; }   // ролик доиграл до конца — искры продолжают
                         reverseMode = false;
                         gl.post(() -> showStill(true));          // конец обратного ролика = начало обычного
@@ -809,7 +937,6 @@ public class UnfoldWallpaperService extends WallpaperService {
                     if (gen != playerGen) return;                // устаревший — его освободит следующий запрос в потоке плееров
                     player = m;
                     prepared = false;
-                    preparing = false;
                 });
                 try { m.prepareAsync(); } catch (Throwable e) {
                     main.post(() -> openFailed(gen, candidate, f, e));
@@ -825,7 +952,8 @@ public class UnfoldWallpaperService extends WallpaperService {
                 quick = false;
                 releasePlayer();
                 prepareVideo(file);
-            }
+                if (pendingPlay) tryPlay();
+            } else recoverPlayer("открытие · " + error.getClass().getSimpleName());
         }
 
         private Bitmap decodeRegion(File f, Lib.Slot it, float[] c) {
@@ -874,6 +1002,8 @@ public class UnfoldWallpaperService extends WallpaperService {
                 return;
             }
             pendingPlay = true;
+            if (backup != null) { releasePlayer(); reverseMode = false; }
+            recoveries = 0;
             pendingAt = SystemClock.elapsedRealtime();
             physicalAt = phys;
             if (item != null && slot.video() && !(quick && visible && prepared && player != null))
@@ -882,12 +1012,12 @@ public class UnfoldWallpaperService extends WallpaperService {
         }
 
         private void tryPlay() {
-            if (!pendingPlay || !visible || item == null) return;
+            if (!pendingPlay || !visible || item == null || retired || displayOff) return;
             if (Store.saving(UnfoldWallpaperService.this, prefs)) {
                 // Экономия заряда: без анимации, сразу финальный кадр
                 pendingPlay = false;
                 gl.post(() -> showStill(false));
-                log(L.t("экономия заряда: анимация пропущена"));
+                log(screen + " · " + L.t("экономия заряда: анимация пропущена"));
                 return;
             }
             boolean always = Store.always(UnfoldWallpaperService.this, prefs);
@@ -900,7 +1030,13 @@ public class UnfoldWallpaperService extends WallpaperService {
                 return;
             }
             if (slot.video()) {
-                if (player == null || !prepared) return;          // запустится в onPrepared
+                if (backup != null) return;
+                if (player == null && !preparing)
+                    prepareVideo(Lib.source(UnfoldWallpaperService.this, item, slot));
+                if (player == null || !prepared) {
+                    if (!main.hasCallbacks(prepareCheck)) main.postDelayed(prepareCheck, 2300);
+                    return;
+                }
                 pendingPlay = false;
                 // Анимация идёт в такт с физическим открытием: если видео готовилось N мс,
                 // начинаем не с нуля, а с N-й миллисекунды — как будто оно стартовало вместе с шарниром.
@@ -930,6 +1066,7 @@ public class UnfoldWallpaperService extends WallpaperService {
                         sample = new PairLaunch.Sample(visibleAt, signal, prepareMs, !quick,
                                 ready && preparedAt <= visibleAt, gain, item.name, sourceLength);
                     }
+                    watchVideo();
                     player.start();
                     if (gain > 0) adjustRate(lastPlayAt);
                     else if (rateChanged || Math.abs(normalSpeed - 1f) > 0.01f) {
@@ -965,12 +1102,24 @@ public class UnfoldWallpaperService extends WallpaperService {
         }
 
         private void pausePlayer() {
+            stopWatch();
+            if (recoveries > 0) { pendingPlay = false; recoveries = 0; }
+            if (backup != null) {
+                releasePlayer();
+                reverseMode = false;
+                gl.post(() -> { awaitFrame = false; showStill(false); });
+                return;
+            }
             finishSample();
             main.removeCallbacks(holdWatcher);
             try { if (player != null && prepared && player.isPlaying()) player.pause(); } catch (IllegalStateException ignored) { }
         }
 
         private void releasePlayer() {
+            stopWatch();
+            SilentVideo previous = backup;
+            backup = null;
+            if (previous != null) media().post(previous::close);
             finishSample();
             atStart = rateChanged = false;
             main.removeCallbacks(holdWatcher);
@@ -1009,7 +1158,7 @@ public class UnfoldWallpaperService extends WallpaperService {
             @Override public void run() {
                 if (!visible || isPreview()) return;
                 main.postDelayed(this, 4000);
-                if (reverseMode || liveScene != null || slot == null || !slot.video()) return;
+                if (expectingVideo || reverseMode || liveScene != null || slot == null || !slot.video()) return;
                 long now = SystemClock.elapsedRealtime();
                 if (pendingPlay && now - pendingAt < 6000) return;      // запуск ещё может состояться
                 if (now - lastPlayAt < 1500 || isPlayingSafe()) return;  // анимация идёт или только что закончилась
@@ -1022,34 +1171,13 @@ public class UnfoldWallpaperService extends WallpaperService {
             }
         };
 
-        /**
-         * Сторож живости: пока обои видны, проверяет, что картинка действительно движется.
-         * Видео «играет», а позиция стоит (система отобрала декодер) — пересоздаём плеер.
-         * Искры/живая сцена должны крутиться, а кадров давно нет (цепочка кадров оборвалась) — запускаем заново.
-         * Раньше в обоих случаях обои навсегда оставались застывшей картинкой до перезагрузки.
-         */
-        private int lastPos = -1;
+        // Video has its own frame deadline, including short clips and unsolicited pauses.
         private final Runnable aliveGuard = new Runnable() {
             @Override public void run() {
                 if (!visible || isPreview()) return;
                 main.postDelayed(this, 2000);
+                if (expectingVideo || isPlayingSafe()) return;
                 long now = SystemClock.uptimeMillis();
-                if (isPlayingSafe()) {
-                    int pos;
-                    try { pos = player.getCurrentPosition(); } catch (IllegalStateException e) { return; }
-                    boolean stuck = pos == lastPos && now - frameAt > 1500;
-                    lastPos = pos;
-                    if (stuck) {
-                        lastPos = -1;
-                        log(L.t("видео застыло — плеер перезапущен"));
-                        W27App.ev("обои " + screen + ": видео застыло на " + pos + " мс — перезапуск");
-                        pendingPlay = false;
-                        recoverPlayer("stall");
-                        gl.post(() -> { fxPosted = false; kickFx(); });
-                    }
-                    return;
-                }
-                lastPos = -1;
                 boolean sparks = prefs.getBoolean(Store.FX_SPARKLES, false) && !Store.saving(UnfoldWallpaperService.this, prefs);
                 boolean live = liveScene != null && !liveBroken && LiveScenes.animatesAtRest(liveScene) && !powerSave();
                 if ((sparks || live) && now - frameAt > 1500) {
@@ -1064,12 +1192,9 @@ public class UnfoldWallpaperService extends WallpaperService {
         /** Одна строка для отчёта о зависании: что сейчас делают эти обои. */
         String state() {
             long ago = frameAt == 0 ? -1 : SystemClock.uptimeMillis() - frameAt;
-            String v = "нет видео";
-            if (player != null) {
-                try { v = (isPlayingSafe() ? "видео играет " : "видео стоит ") + player.getCurrentPosition() + "/" + player.getDuration() + " мс"; }
-                catch (Throwable e) { v = "плеер в ошибке"; }
-            }
-            return "обои " + screen + (visible ? " (видно)" : " (скрыто)") + ": кадр " + (ago < 0 ? "ещё не было" : ago + " мс назад")
+            // Diagnostic sampling never calls MediaPlayer from the UI watchdog.
+            String v = backup != null ? "video-only" : expectingVideo ? "ждём кадры" : "в покое";
+            return "обои " + screen + (glVisible ? " (видно)" : " (скрыто)") + ": кадр " + (ago < 0 ? "ещё не было" : ago + " мс назад")
                     + " · " + v + (preparing ? " · готовится" : "");
         }
 
@@ -1077,6 +1202,8 @@ public class UnfoldWallpaperService extends WallpaperService {
         public void onFrameAvailable(SurfaceTexture st) {
             scene.latchVideo();
             frameAt = SystemClock.uptimeMillis();
+            videoAt = frameAt;
+            delivered++;
             if (awaitFrame) { awaitFrame = false; mode = M_VIDEO; }
             if (mode == M_VIDEO) {
                 applyFx();
@@ -1196,6 +1323,7 @@ public class UnfoldWallpaperService extends WallpaperService {
         }
 
         private boolean isPlayingSafe() {
+            if (backup != null) return true;
             try { return player != null && player.isPlaying(); } catch (Throwable e) { return false; }
         }
 

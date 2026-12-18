@@ -166,10 +166,17 @@ public class DiagActivity extends Activity {
         log.setTypeface(Typeface.MONOSPACE);
         log.setTextIsSelectable(true);
         card.addView(log);
+        String stall = p.getString(W27App.STALL, "");
+        if (!stall.isEmpty()) {
+            TextView detail = Glass.text(this, "\n" + stall, 12, Glass.TEXT_2, false);
+            detail.setTypeface(Typeface.MONOSPACE);
+            detail.setTextIsSelectable(true);
+            card.addView(detail);
+        }
         col.addView(card, lp(14));
 
         TextView clear = Glass.pill(this, L.t("Очистить журнал"), false);
-        clear.setOnClickListener(v -> { Store.clearLog(this); p.edit().remove(PairLaunch.LAST).apply(); build(); });
+        clear.setOnClickListener(v -> { Store.clearLog(this); p.edit().remove(PairLaunch.LAST).remove(W27App.STALL).remove("ui_delay_at").apply(); build(); });
         col.addView(clear, lp(14));
         TextView tr = Glass.pill(this, "Подробный журнал на 2 минуты", true);
         tr.setOnClickListener(v -> {

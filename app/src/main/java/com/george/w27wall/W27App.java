@@ -36,18 +36,79 @@ public class W27App extends Application {
             } catch (Throwable ignored) { }
             if (prev != null) prev.uncaughtException(t, e);
         });
-        startWatchdog();
+        startDiagnostics(prefs);
     }
 
-    /**
-     * Сторож зависаний: если главный поток не отвечает дольше 4 секунд, записываем, на какой строке
-     * кода он застрял (и что делают остальные потоки приложения). При следующем запуске отчёт показывается.
-     */
-    private void writeFreeze(String r) {
-        try (java.io.FileOutputStream o = new java.io.FileOutputStream(new java.io.File(getFilesDir(), "freeze.txt"))) {
-            o.write(r.getBytes("UTF-8"));
-            o.getFD().sync();
-        } catch (Throwable ignored) { }
+    // Only the most recent process of this package is relevant. Wallpaper engines may
+    // restart before an Activity is ever opened, so keep confirmed reports until shown.
+    static final String REPORT = "confirmed_exit";
+    static final String STALL = "last_ui_delay";
+    private static final String START = "process_start", PID = "process_id";
+    private final Object wake = new Object();
+    private volatile long generation;
+    private volatile boolean foreground;
+    private int resumed;
+
+    private void startDiagnostics(android.content.SharedPreferences prefs) {
+        long start = System.currentTimeMillis() - (android.os.SystemClock.elapsedRealtime()
+                - android.os.Process.getStartElapsedRealtime());
+        long previous = prefs.getLong(START, 0);
+        int pid = prefs.getInt(PID, 0);
+        String crash = prefs.getString("last_crash", null);
+        android.content.SharedPreferences.Editor edit = prefs.edit()
+                .putLong(START, start).putInt(PID, android.os.Process.myPid());
+        if (crash != null) edit.putString(REPORT, crash).remove("last_crash");
+        edit.apply();
+        Bg.run(() -> {
+            // A legacy freeze.txt could be written by a completely healthy background process.
+            new java.io.File(getFilesDir(), "freeze.txt").delete();
+            if (previous <= 0 || pid <= 0 || previous >= start) return;
+            try {
+                android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
+                for (android.app.ApplicationExitInfo e :
+                        am.getHistoricalProcessExitReasons(getPackageName(), pid, 4)) {
+                    long at = e.getTimestamp();
+                    if (at < previous || at > start || e.getPid() != pid ||
+                            !getProcessName().equals(e.getProcessName())) continue;
+                    int reason = e.getReason();
+                    String kind = switch (reason) {
+                        case android.app.ApplicationExitInfo.REASON_ANR -> "ANR";
+                        case android.app.ApplicationExitInfo.REASON_CRASH -> "Java crash";
+                        case android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "Native crash";
+                        default -> null;
+                    };
+                    if (kind == null) return;
+                    String info = new java.text.SimpleDateFormat("dd.MM HH:mm:ss", java.util.Locale.US)
+                            .format(new java.util.Date(at)) + " · Android · " + kind + " · PID " + pid;
+                    Store.log(this, info);
+                    if (crash == null) {
+                        long sampled = prefs.getLong("ui_delay_at", 0);
+                        if ("ANR".equals(kind) && sampled >= previous && sampled <= at && at - sampled < 60000)
+                            info += "\n" + prefs.getString(STALL, "");
+                        prefs.edit().putString(REPORT, info).apply();
+                    }
+                    return;
+                }
+            } catch (RuntimeException ignored) { } // No exit record is not evidence of a crash.
+        });
+        registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
+            @Override public void onActivityResumed(android.app.Activity a) {
+                if (++resumed == 1) {
+                    synchronized (wake) { generation++; foreground = true; wake.notifyAll(); }
+                }
+            }
+            @Override public void onActivityPaused(android.app.Activity a) {
+                if (--resumed == 0) {
+                    synchronized (wake) { foreground = false; generation++; wake.notifyAll(); }
+                }
+            }
+            @Override public void onActivityCreated(android.app.Activity a, android.os.Bundle b) { }
+            @Override public void onActivityStarted(android.app.Activity a) { }
+            @Override public void onActivityStopped(android.app.Activity a) { }
+            @Override public void onActivityDestroyed(android.app.Activity a) { }
+            @Override public void onActivitySaveInstanceState(android.app.Activity a, android.os.Bundle b) { }
+        });
+        startWatchdog();
     }
 
     // ---------- журнал последних событий: что происходило перед зависанием ----------
@@ -90,11 +151,12 @@ public class W27App extends Application {
             b.append("эффекты: ").append(fx.length() == 0 ? "нет" : fx.toString().trim()).append('\n');
         } catch (Throwable e) { b.append("(обстановка: ").append(e.getClass().getSimpleName()).append(")\n"); }
         try { b.append(UnfoldWallpaperService.states()); } catch (Throwable ignored) { }
-        b.append("последние события (с до зависания):\n");
+        b.append("последние события (с до проверки):\n");
         synchronized (EVENTS) {
             for (String e : EVENTS) {
                 String[] x = e.split("\\|", 3);
                 long ago = now - Long.parseLong(x[0]);
+                if (ago < 0) continue;
                 b.append("  -").append(String.format(java.util.Locale.US, "%.1f", ago / 1000f)).append(" ").append(x[2])
                         .append(x[1].equals("main") ? "" : "  [" + x[1] + "]").append('\n');
             }
@@ -104,56 +166,55 @@ public class W27App extends Application {
 
     private void startWatchdog() {
         android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
-        long[] tick = {android.os.SystemClock.uptimeMillis()};
-        long[] tickA = {android.os.SystemClock.uptimeMillis()};
         Thread w = new Thread(() -> {
-            boolean reported = false;
-            long[] lag = {0};
-            int slow = 0;
-            while (true) {
-                long sent = android.os.SystemClock.uptimeMillis();
-                main.post(() -> { tick[0] = android.os.SystemClock.uptimeMillis(); lag[0] = tick[0] - sent; });
-                // асинхронное сообщение проходит мимо «барьера» кадра: если оно дошло, а обычное нет —
-                // главный поток не занят, а ждёт кадр от системы (это другая беда, чем долгая работа)
-                android.os.Message am = android.os.Message.obtain(main, () -> tickA[0] = android.os.SystemClock.uptimeMillis());
-                am.setAsynchronous(true);
-                main.sendMessage(am);
-                try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
-                long stuck = android.os.SystemClock.uptimeMillis() - tick[0];
-                // ловим и долгую остановку, и «рваную» — много коротких остановок подряд (сторож раньше их не видел)
-                boolean bad = stuck >= 1500 || lag[0] >= 500;
-                slow = bad ? slow + 1 : 0;
-                if (stuck < 3000 && slow < 4) { if (slow == 0) reported = false; continue; }
-                if (reported) continue;
-                reported = true;
-                try {
-                    // 1) сразу и коротко: где стоит главный поток — это главное, пишем первым
-                    StringBuilder sb = new StringBuilder();
-                    sb.append(new java.text.SimpleDateFormat("dd.MM HH:mm:ss", java.util.Locale.US).format(new java.util.Date()))
-                            .append(" · ЗАВИСАНИЕ ").append(stuck / 1000).append(" с · память ")
-                            .append((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20).append("/")
-                            .append(Runtime.getRuntime().maxMemory() >> 20).append(" МБ\n")
-                            .append(android.os.SystemClock.uptimeMillis() - tickA[0] < 1500
-                                    ? "главный поток свободен, но ждёт кадр от системы (барьер кадра)\n"
-                                    : "главный поток занят работой\n")
-                            .append("main:\n");
-                    StackTraceElement[] st = android.os.Looper.getMainLooper().getThread().getStackTrace();
-                    for (int i = 0; i < Math.min(28, st.length); i++) sb.append("  ").append(st[i]).append('\n');
-                    writeFreeze(sb.toString());
-                    sb.append(context(android.os.SystemClock.uptimeMillis() - stuck));
-                    // 2) затем, если получится, — чем заняты остальные потоки
-                    for (java.util.Map.Entry<Thread, StackTraceElement[]> en : Thread.getAllStackTraces().entrySet()) {
-                        Thread th = en.getKey();
-                        if (th == android.os.Looper.getMainLooper().getThread() || th == Thread.currentThread()) continue;
-                        if (th.getState() != Thread.State.RUNNABLE && th.getState() != Thread.State.BLOCKED) continue;
-                        if (en.getValue().length == 0) continue;
-                        sb.append(th.getName()).append(" (").append(th.getState()).append("):\n");
-                        for (int i = 0; i < Math.min(6, en.getValue().length); i++) sb.append("  ").append(en.getValue()[i]).append('\n');
+            try {
+                while (true) {
+                    long epoch;
+                    synchronized (wake) {
+                        while (!foreground) wake.wait();
+                        epoch = generation;
                     }
-                    String r = sb.toString();
-                    writeFreeze(r.length() > 9000 ? r.substring(0, 9000) : r);
-                } catch (Throwable ignored) { }
-            }
+                    // One outstanding message. Time the reply itself, not the age of the last tick.
+                    long sent = android.os.SystemClock.uptimeMillis();
+                    java.util.concurrent.atomic.AtomicLong reply = new java.util.concurrent.atomic.AtomicLong();
+                    main.post(() -> reply.set(android.os.SystemClock.uptimeMillis()));
+                    boolean saved = false;
+                    long last = sent;
+                    while (foreground && generation == epoch) {
+                        synchronized (wake) {
+                            if (generation != epoch) break;
+                            wake.wait(1000);
+                        }
+                        if (!foreground || generation != epoch) break;
+                        long now = android.os.SystemClock.uptimeMillis();
+                        long end = reply.get();
+                        long delay = (end == 0 ? now : end) - sent;
+                        if (now - last > 2500) saved = true; // Monitor itself was descheduled.
+                        last = now;
+                        if (!saved && (delay >= 5000 || (end != 0 && delay >= 1000))) {
+                            saved = true;
+                            try {
+                                String note = "UI · " + delay + " ms · " +
+                                        (end == 0 ? "ожидание ответа" : "ответ получен");
+                                StringBuilder details = new StringBuilder(note);
+                                if (end == 0) {
+                                    StackTraceElement[] frames = main.getLooper().getThread().getStackTrace();
+                                    for (int i = 0; i < Math.min(24, frames.length); i++)
+                                        details.append("\n  ").append(frames[i]);
+                                    details.append('\n').append(context(sent));
+                                }
+                                if (generation == epoch && foreground) {
+                                    Store.log(this, note);
+                                    if (delay >= 5000) Store.prefs(this).edit()
+                                            .putLong("ui_delay_at", System.currentTimeMillis())
+                                            .putString(STALL, details.toString()).apply();
+                                }
+                            } catch (RuntimeException ignored) { }
+                        }
+                        if (end != 0) break;
+                    }
+                }
+            } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
         }, "ff-watchdog");
         w.setDaemon(true);
         w.start();

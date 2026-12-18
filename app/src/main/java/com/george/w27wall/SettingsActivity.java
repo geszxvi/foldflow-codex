@@ -271,18 +271,15 @@ public class SettingsActivity extends SettingsPart {
 
         refreshUpdateBadge();
         autoCheckUpdate();
-        String crash = prefs.getString("last_crash", null);
-        java.io.File frz = new java.io.File(getFilesDir(), "freeze.txt");
-        if (crash == null && frz.exists()) {
-            try { crash = new String(java.nio.file.Files.readAllBytes(frz.toPath()), "UTF-8"); } catch (Throwable ignored) { }
-            frz.delete();
-        }
-        if (crash != null) {
-            prefs.edit().remove("last_crash").apply();
+        getWindow().getDecorView().postDelayed(() -> {
+            if (!uiResumed || isFinishing() || isDestroyed()) return;
+            String crash = prefs.getString(W27App.REPORT, null);
+            if (crash == null) return;
+            prefs.edit().remove(W27App.REPORT).apply();
             Store.log(this, L.t("ПАДЕНИЕ ") + crash);
             String report = "Fold Flow 2 " + Updater.installedName(this) + " · Android " + android.os.Build.VERSION.RELEASE
                     + " · " + android.os.Build.MODEL + "\n" + crash;
-            getWindow().getDecorView().postDelayed(() -> Glass.sheet(this, L.t("Приложение закрылось с ошибкой"),
+            Glass.sheet(this, L.t("Приложение закрылось с ошибкой"),
                     L.t("Отчёт готов — скопируйте или отправьте его, так причину можно найти точно."),
                     new String[]{L.t("Скопировать отчёт"), L.t("Отправить…"), L.t("Закрыть")}, i -> {
                         if (i == 0) {
@@ -293,8 +290,8 @@ public class SettingsActivity extends SettingsPart {
                             Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report);
                             startActivity(Intent.createChooser(send, L.t("Отправить отчёт")));
                         }
-                    }), 600);
-        }
+                    });
+        }, 600);
 
         if (pendingUpdate != null && getPackageManager().canRequestPackageInstalls()) {
             Updater.Info u = pendingUpdate;
