@@ -22,6 +22,23 @@ python tools/pairs/encode.py frames/magnet collection magnetism_v1
 
 У пары с центральной фигурой форма целиком видна на внешнем экране, а при раскрытии разрастается до краёв. В полноэкранной композиции сцена с первого кадра выходит за края экрана. В обоих случаях 1080 пикселей по центру внутренней сцены в первой позе продолжают последнюю позу внешней. Верх и низ отличаются на 8 пикселей с каждого края из-за разной высоты видео.
 
+## Коллекция 17
+
+«Кольца Сатурна» (saturn_v2) заменяют saturn_v1 с тем же work saturn. «Земля · Ночная сторона» (earth_v1) — самостоятельная работа. «Восход над Землёй» (sunrise_nasa) сохранён.
+
+Для воспроизведения нужны Pillow, NumPy и видеокарта с поддержкой текстур 16384. Укажите пустой каталог вне репозитория в переменной окружения ORBIT_DATA для локального кэша карт. Из корня проекта выполните
+
+```
+python tools/pairs/orbit.py
+python tools/pairs/studio.py collection saturn_v2 earth_v1
+python tools/final/checkMotion.py collection saturn_v2 earth_v1
+python tools/pairs/motion.py collection/saturn_v2_phone.mp4 collection/earth_v1_phone.mp4
+```
+
+В saturn_v2.frag луч камеры пересекает сплюснутую планету и плоскость колец. Яркость и цвет колец взяты вдоль радиуса из [PIA11142](https://science.nasa.gov/resource/a-full-sweep-of-saturns-rings-with-labels/). Для спутников использована [карта Энцелада PIA08417](https://science.nasa.gov/photojournal/map-of-enceladus/). Данные NASA/JPL/Space Science Institute. Атмосфера, вихри, рассеяние и взаимные тени вычисляются в сцене.
+
+В earth_v1.frag отдельно проецируются [дневная поверхность Blue Marble Next Generation](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-map/), [огни Black Marble](https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/) и [облачность Blue Marble](https://science.nasa.gov/earth/earth-observatory/the-blue-marble-true-color-global-imagery-at-1km-resolution/) NASA Earth Observatory, NASA GSFC, Reto Stöckli, Robert Simmon, VIIRS. Исходный TIFF облаков получен из зеркала, SHA-256 `d137775d8966ab8d443fd5126dc6e7ad72072bc1ed50555c5818d221735daf0f`. Кадры художественные. Движение камеры, расположение спутников, атмосферные эффекты и свет поставлены для обоев.
+
 ## Хрустальное Рождество, редакция noel_v2
 
 ```

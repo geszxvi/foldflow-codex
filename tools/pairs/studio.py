@@ -16,8 +16,12 @@ def flow(t):
     t=min(1.,max(0.,t))
     return .26*(1.-(1.-t)**4)+.74*travel(t)
 materials=('cymatics_v1','velvet_v1','moire_v1')
-solstice=('noel_v2','horizon_v1','saturn_v1','hoarfrost_v1','noel_v1')
+orbital=('saturn_v2','earth_v1')
+solstice=orbital+('noel_v2','horizon_v1','saturn_v1','hoarfrost_v1','noel_v1')
 def program(name):
+    if name in orbital:
+        from orbit import scene
+        return scene(ctx,name,source,vs)
     if name=='noel_v2':
         from noel2.pine import scene
         return scene(ctx,lambda f:source(f if f=="stellar.glsl" else "noel2/"+f),vs)
@@ -99,9 +103,9 @@ def render(name):
         keyframe=['-force_key_frames',f'expr:eq(n,{end_frame[role]})'] if name in materials or name in solstice else []
         proc=sp.Popen([ff,'-v','error','-y','-f','rawvideo','-pix_fmt','rgb24','-s',f'{w}x{h}','-r','60','-i','-',
             '-filter_threads','3','-vf','scale=out_color_matrix=bt709:flags=accurate_rnd+full_chroma_int,format=yuv420p,setsar=1',
-            '-an','-c:v','libx264','-preset','fast','-crf','18' if paired else '17','-threads','6','-maxrate','45M' if name in ('noel_v2','hoarfrost_v1') else '32M' if name in materials else '26M' if paired else '35M','-bufsize','32M' if paired else '52M',
+            '-an','-c:v','libx264','-preset','fast','-crf','18' if paired else '17','-threads','6','-maxrate','45M' if name in orbital+('noel_v2','hoarfrost_v1') else '32M' if name in materials else '26M' if paired else '35M','-bufsize','32M' if paired else '52M',
             *keyframe,
-            '-g','330' if name in ('noel_v2','hoarfrost_v1') else '120','-bf','0','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-movflags','+faststart',dst],stdin=sp.PIPE)
+            '-g','330' if name in orbital+('noel_v2','hoarfrost_v1') else '120','-bf','0','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-movflags','+faststart',dst],stdin=sp.PIPE)
         try:
             for i in range(n):
                 fb.use();fb.clear(0,0,0,1,depth=1.)
