@@ -25,7 +25,8 @@ def clip(f,wh,n):
     return v
 for name in sys.argv[2:]:
     fabric=name in ('velvet_v1','moire_v1')
-    modern=fabric or name=='cymatics_v1'
+    season=name in ('horizon_v1','saturn_v1','hoarfrost_v1','noel_v1')
+    modern=season or fabric or name=='cymatics_v1'
     ring=modern or name in ('resonance_1','morphogenesis_v1','kinetic_v1','infinity_v1','cascade_v1','domino_v1','beyond_v1','leviathan_v1')
     old=not ring and not name.endswith(('_2','_3'))
     cover,inner,phone=(120,210,330) if ring else (145,181,325)
@@ -53,7 +54,7 @@ for name in sys.argv[2:]:
                 assert (side.max(axis=2)>20).mean()>.45
         assert np.mean(c[-1][:52]) < 153
     assert last>.12
-    if fabric or name in ('aurora_3','origami_3','cascade_v1','domino_v1','beyond_v1','leviathan_v1'):
+    if season or fabric or name in ('aurora_3','origami_3','cascade_v1','domino_v1','beyond_v1','leviathan_v1'):
         assert first>.12
     else:
         assert first<.02

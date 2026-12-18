@@ -16,7 +16,11 @@ def flow(t):
     t=min(1.,max(0.,t))
     return .26*(1.-(1.-t)**4)+.74*travel(t)
 materials=('cymatics_v1','velvet_v1','moire_v1')
+solstice=('horizon_v1','saturn_v1','hoarfrost_v1','noel_v1')
 def program(name):
+    if name in solstice:
+        from solstice import scene
+        return scene(ctx,name,source,vs)
     if name in materials:
         from materials import scene
         return scene(ctx,name,source,vs)
@@ -47,6 +51,14 @@ def program(name):
     vao=ctx.vertex_array(prog,[])
     return prog,False,lambda:vao.render(vertices=3)
 def pose(name,role,i):
+    if name=='hoarfrost_v1':
+        if role=='cover':return travel(i/103),0.
+        if role=='inner':return 1.,flow(i/192)
+        return travel(i/172),travel((i-68)/248)
+    if name in solstice:
+        if role=='cover':return travel(i/111),0.
+        if role=='inner':return 1.,flow(i/198)
+        return travel(i/172),travel((i-68)/248)
     if role=='cover':return travel(i/112),0.
     if name=='cymatics_v1' and role=='inner':return 1.,flow(i/193)
     if name=='cymatics_v1' and role=='phone':return travel(i/158),travel((i-78)/235)
@@ -62,7 +74,7 @@ def pose(name,role,i):
     return travel(i/146),travel((i-72)/248)
 def render(name):
     prog,ms,draw=program(name)
-    paired=name in materials or name in ('kinetic_v1','infinity_v1','cascade_v1','domino_v1','beyond_v1','leviathan_v1')
+    paired=name in solstice or name in materials or name in ('kinetic_v1','infinity_v1','cascade_v1','domino_v1','beyond_v1','leviathan_v1')
     for role in (('cover','inner','phone') if paired else ('phone',)):
         w,h,n=(2256,2504,210) if role=='inner' else (1080,2520,120 if role=='cover' else 330)
         suffix=role if paired else 'continuous'
@@ -73,13 +85,15 @@ def render(name):
         else:ctx.disable(gl.DEPTH_TEST)
         # Encode a fresh reference at rest so fine textures can settle.
         end_frame={'cover':112,'inner':201,'phone':321}
+        if name in solstice:end_frame.update(cover=111,inner=198,phone=316)
+        if name=='hoarfrost_v1':end_frame.update(cover=103,inner=192,phone=316)
         if name=='cymatics_v1':end_frame.update(inner=193,phone=313)
-        keyframe=['-force_key_frames',f'expr:eq(n,{end_frame[role]})'] if name in materials else []
+        keyframe=['-force_key_frames',f'expr:eq(n,{end_frame[role]})'] if name in materials or name in solstice else []
         proc=sp.Popen([ff,'-v','error','-y','-f','rawvideo','-pix_fmt','rgb24','-s',f'{w}x{h}','-r','60','-i','-',
             '-filter_threads','3','-vf','scale=out_color_matrix=bt709:flags=accurate_rnd+full_chroma_int,format=yuv420p,setsar=1',
-            '-an','-c:v','libx264','-preset','fast','-crf','18' if paired else '17','-threads','6','-maxrate','32M' if name in materials else '26M' if paired else '35M','-bufsize','32M' if paired else '52M',
+            '-an','-c:v','libx264','-preset','fast','-crf','18' if paired else '17','-threads','6','-maxrate','45M' if name=='hoarfrost_v1' else '32M' if name in materials else '26M' if paired else '35M','-bufsize','32M' if paired else '52M',
             *keyframe,
-            '-g','120','-bf','0','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-movflags','+faststart',dst],stdin=sp.PIPE)
+            '-g','330' if name=='hoarfrost_v1' else '120','-bf','0','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-movflags','+faststart',dst],stdin=sp.PIPE)
         try:
             for i in range(n):
                 fb.use();fb.clear(0,0,0,1,depth=1.)
