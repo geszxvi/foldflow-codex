@@ -19,8 +19,12 @@ materials=('cymatics_v1','velvet_v1','moire_v1')
 orbital=('saturn_v2','earth_v1')
 comparison=('horizon_v2','hoarfrost_v2')
 four=('parade_v1','jupiter_v1','polar_v1','express_v1')
-solstice=four+orbital+comparison+('noel_v2','horizon_v1','saturn_v1','hoarfrost_v1','noel_v1')
+duo=('eclipse_v1','star_v1')
+solstice=duo+four+orbital+comparison+('noel_v2','horizon_v1','saturn_v1','hoarfrost_v1','noel_v1')
 def program(name):
+    if name in duo:
+        from duo.duo import scene
+        return scene(ctx,name,lambda f:source(f if f=='stellar.glsl' else 'comparison/film.frag' if f=='film.frag' else 'duo/'+f),vs)
     if name in four:
         from winterspace.four import scene
         return scene(ctx,name,lambda f:source(f if f=='stellar.glsl' else 'comparison/film.frag' if f=='film.frag' else 'winterspace/'+f),vs)
@@ -111,14 +115,16 @@ def render(name):
         keyframe=['-force_key_frames',f'expr:eq(n,{end_frame[role]})'] if name in materials or name in solstice else []
         proc=sp.Popen([ff,'-v','error','-y','-f','rawvideo','-pix_fmt','rgb24','-s',f'{w}x{h}','-r','60','-i','-',
             '-filter_threads','3','-vf','scale=out_color_matrix=bt709:flags=accurate_rnd+full_chroma_int,format=yuv420p,setsar=1',
-            '-an','-c:v','libx264','-preset','fast','-crf','18' if paired else '17','-threads','6','-maxrate','44M' if name in four else '60M' if name in comparison else '45M' if name in orbital+('noel_v2','hoarfrost_v1') else '32M' if name in materials else '26M' if paired else '35M','-bufsize','32M' if paired and name not in comparison+four else '52M',
+            '-an','-c:v','libx264','-preset','fast','-crf','18' if paired else '17','-threads','6','-maxrate','52M' if name in duo else '44M' if name in four else '60M' if name in comparison else '45M' if name in orbital+('noel_v2','hoarfrost_v1') else '32M' if name in materials else '26M' if paired else '35M','-bufsize','32M' if paired and name not in duo+comparison+four else '52M',
             *keyframe,
-            '-g','330' if name in four+comparison+orbital+('noel_v2','hoarfrost_v1') else '120','-bf','0','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-movflags','+faststart',dst],stdin=sp.PIPE)
+            '-g','330' if name in duo+four+comparison+orbital+('noel_v2','hoarfrost_v1') else '120','-bf','0','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-movflags','+faststart',dst],stdin=sp.PIPE)
         try:
             for i in range(n):
                 fb.use();fb.clear(0,0,0,1,depth=1.)
                 prog['size'].value=(w,h)
                 prog['grow'].value,prog['unfold'].value=pose(name,role,i)
+                if name=='eclipse_v1':
+                    prog['shutter'].value=tuple(.21*(a-b) for a,b in zip(pose(name,role,i+1),pose(name,role,i)))
                 draw()
                 if ms:ctx.copy_framebuffer(rgb,fb)
                 proc.stdin.write(rgb.read(components=3,alignment=1))
