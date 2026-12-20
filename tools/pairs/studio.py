@@ -20,8 +20,12 @@ orbital=('saturn_v2','earth_v1')
 comparison=('horizon_v2','hoarfrost_v2')
 four=('parade_v1','jupiter_v1','polar_v1','express_v1')
 duo=('eclipse_v1','star_v1')
-solstice=duo+four+orbital+comparison+('noel_v2','horizon_v1','saturn_v1','hoarfrost_v1','noel_v1')
+winter=('abyss_v1','alpine_v1','arctic_v1')
+solstice=winter+duo+four+orbital+comparison+('noel_v2','horizon_v1','saturn_v1','hoarfrost_v1','noel_v1')
 def program(name):
+    if name in winter:
+        from north.north import scene
+        return scene(ctx,name.split('_')[0],lambda f:source(f if f=='stellar.glsl' else 'north/'+f),vs)
     if name in duo:
         from duo.duo import scene
         return scene(ctx,name,lambda f:source(f if f=='stellar.glsl' else 'comparison/film.frag' if f=='film.frag' else 'duo/'+f),vs)
@@ -70,6 +74,15 @@ def program(name):
     vao=ctx.vertex_array(prog,[])
     return prog,False,lambda:vao.render(vertices=3)
 def pose(name,role,i):
+    if name in winter:
+        def ease(t):
+            t=min(1.,max(0.,t))
+            return t*t*(3.-2.*t)
+        if role=='cover':return ease(i/111),0.
+        if role=='inner':
+            t=min(1.,i/198)
+            return 1.,.72*ease(t)+.28*t*(2.-t)
+        return ease(i/166),ease((i-79)/237)
     if name=='noel_v2':
         if role=='cover':return travel(i/106),0.
         if role=='inner':return 1.,flow(i/194)
@@ -115,9 +128,9 @@ def render(name):
         keyframe=['-force_key_frames',f'expr:eq(n,{end_frame[role]})'] if name in materials or name in solstice else []
         proc=sp.Popen([ff,'-v','error','-y','-f','rawvideo','-pix_fmt','rgb24','-s',f'{w}x{h}','-r','60','-i','-',
             '-filter_threads','3','-vf','scale=out_color_matrix=bt709:flags=accurate_rnd+full_chroma_int,format=yuv420p,setsar=1',
-            '-an','-c:v','libx264','-preset','fast','-crf','18' if paired else '17','-threads','6','-maxrate','52M' if name in duo else '44M' if name in four else '60M' if name in comparison else '45M' if name in orbital+('noel_v2','hoarfrost_v1') else '32M' if name in materials else '26M' if paired else '35M','-bufsize','32M' if paired and name not in duo+comparison+four else '52M',
+            '-an','-c:v','libx264','-preset','fast','-crf','18' if paired else '17','-threads','6','-maxrate','52M' if name in winter+duo else '44M' if name in four else '60M' if name in comparison else '45M' if name in orbital+('noel_v2','hoarfrost_v1') else '32M' if name in materials else '26M' if paired else '35M','-bufsize','32M' if paired and name not in winter+duo+comparison+four else '52M',
             *keyframe,
-            '-g','330' if name in duo+four+comparison+orbital+('noel_v2','hoarfrost_v1') else '120','-bf','0','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-movflags','+faststart',dst],stdin=sp.PIPE)
+            '-g','330' if name in winter+duo+four+comparison+orbital+('noel_v2','hoarfrost_v1') else '120','-bf','0','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-movflags','+faststart',dst],stdin=sp.PIPE)
         try:
             for i in range(n):
                 fb.use();fb.clear(0,0,0,1,depth=1.)
@@ -125,6 +138,9 @@ def render(name):
                 prog['grow'].value,prog['unfold'].value=pose(name,role,i)
                 if name=='eclipse_v1':
                     prog['shutter'].value=tuple(.21*(a-b) for a,b in zip(pose(name,role,i+1),pose(name,role,i)))
+                if name in winter:
+                    step=.31 if name=='abyss_v1' else .23
+                    draw.motion=[pose(name,role,max(i+j,0.)) for j in (-step,0,step)]
                 draw()
                 if ms:ctx.copy_framebuffer(rgb,fb)
                 proc.stdin.write(rgb.read(components=3,alignment=1))

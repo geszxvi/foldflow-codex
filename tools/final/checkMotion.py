@@ -25,7 +25,7 @@ def clip(f,wh,n):
     return v
 for name in sys.argv[2:]:
     fabric=name in ('velvet_v1','moire_v1')
-    season=name in ('eclipse_v1','star_v1','parade_v1','jupiter_v1','polar_v1','express_v1','hoarfrost_v2','horizon_v2','saturn_v2','earth_v1','noel_v2','horizon_v1','saturn_v1','hoarfrost_v1','noel_v1')
+    season=name in ('abyss_v1','alpine_v1','arctic_v1','eclipse_v1','star_v1','parade_v1','jupiter_v1','polar_v1','express_v1','hoarfrost_v2','horizon_v2','saturn_v2','earth_v1','noel_v2','horizon_v1','saturn_v1','hoarfrost_v1','noel_v1')
     modern=season or fabric or name=='cymatics_v1'
     ring=modern or name in ('resonance_1','morphogenesis_v1','kinetic_v1','infinity_v1','cascade_v1','domino_v1','beyond_v1','leviathan_v1')
     old=not ring and not name.endswith(('_2','_3'))
