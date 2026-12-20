@@ -22,6 +22,33 @@ python tools/pairs/encode.py frames/magnet collection magnetism_v1
 
 У пары с центральной фигурой форма целиком видна на внешнем экране, а при раскрытии разрастается до краёв. В полноэкранной композиции сцена с первого кадра выходит за края экрана. В обоих случаях 1080 пикселей по центру внутренней сцены в первой позе продолжают последнюю позу внешней. Верх и низ отличаются на 8 пикселей с каждого края из-за разной высоты видео.
 
+## Коллекция 24
+
+«Porsche 911 · Snow Drift» (`snowdrift_v1`, work `snowdrift`). [Сцена и рендер](drift). На внешнем камера догоняет автомобиль, на внутреннем переходит к боковому ракурсу. Непрерывный phone получает собственное кадрирование с 88-го кадра. Внешнему ролику соответствуют кадр m1, независимый расчёт m-2 … m-112 и центральный фрагмент m113 до конца. Скорость плавно падает за 52 интервала. Внутренний начинается на m113. У двух длинных роликов замедление на 74 интервала, после m316 кадр повторяется.
+
+- [Porsche 911 Turbo S 992 2021, Joe Naaman](https://www.blendkit.com/get-blendkit/4d1260af-df3b-4d42-ba0b-0a077eed0aec/), [Blendkit Royalty Free](https://www.blendkit.com/docs/licenses/). Исходную модель скачивать через дополнение в свою рабочую папку как `turbo.blend`. В репозитории и в приложении её нет. SHA-256 исходника при выпуске `ac1203c91a294104db728484f81edb1d8302263e08e473d387060c8f8b220d6b`.
+- Освещение и фактура дороги — [Lago di Sola](https://polyhaven.com/a/lago_disola) и [Snow Field Aerial](https://polyhaven.com/a/snow_field_aerial), [Poly Haven CC0](https://polyhaven.com/license).
+- Unreal Engine 5.9 рендерит панораму гор и неба 6144 × 3072. Blender 5.3, Cycles и OptiX рендерят автомобиль с прозрачным фоном. ModernGL 5.13, OpenGL 4.3 и выше, NumPy и Pillow нужны для сведения слоёв, снега, деревьев, следов от шин, теней и света. Рендер идёт в рабочей папке вне Git. При замене сцены возьми новую папку, скрипты пропускают существующие кадры.
+
+Пример из корня проекта в PowerShell. Задай пути к UnrealEditor-Cmd.exe и turbo.blend через UE_EDITOR и DRIFT_MODEL. Нужны Blender и FFmpeg с libx264 в PATH и скрипты студии.
+
+```powershell
+$job = Join-Path $env:TEMP ("SnowDrift-" + [guid]::NewGuid().ToString("N"))
+Copy-Item tools/pairs/drift $job -Recurse
+Copy-Item $env:DRIFT_MODEL "$job/turbo.blend"
+Copy-Item tools/pairs/teasers.py $job
+$env:PYTHONPATH = (Resolve-Path .agents/skills/fold-flow-wallpaper-studio/scripts).Path
+$env:UE_SKIP_UBT_SDK_SETUP = '1'
+${env:UE-LocalDataCachePath} = "$job/DDC"
+python "$job/stock.py" lago_disola:4k:hdri:hdr snow_field_aerial:4k:Diffuse:jpg
+& $env:UE_EDITOR "$job/Snow.uproject" -unattended -nop4 -nosound -NoAnalytics -NoLiveCoding -NoZenAutoLaunch -ddc=FFProbe -RenderOffscreen -NoTurnkey -NoAutoSDK -AllowCommandletRendering "-ExecutePythonScript=$job/scene.py"
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python "$job/car.py" -- cars 100
+python "$job/render.py" final
+python "$job/pack.py"
+```
+
+В release/collection получаются девять файлов. Перед публикацией взять только запись items[0] из release/output.json и добавить в текущий список. Версию сетевого списка повысить отдельно.
+
 ## Коллекция 23
 
 У «Механизма времени» (`calibre_v2`, work `calibre`) заменены только cover, cover_preview и общее preview. Сцена и остальные файлы прежние. Для новой редакции используй уже готовые файлы первой версии из release/collection и сохранённую сцену, как в разделе ниже.
