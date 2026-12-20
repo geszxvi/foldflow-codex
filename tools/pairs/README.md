@@ -22,6 +22,33 @@ python tools/pairs/encode.py frames/magnet collection magnetism_v1
 
 У пары с центральной фигурой форма целиком видна на внешнем экране, а при раскрытии разрастается до краёв. В полноэкранной композиции сцена с первого кадра выходит за края экрана. В обоих случаях 1080 пикселей по центру внутренней сцены в первой позе продолжают последнюю позу внешней. Верх и низ отличаются на 8 пикселей с каждого края из-за разной высоты видео.
 
+## Коллекция 26
+
+«Porsche 911 · Snow Drift» (`snowdrift_v3`, work `snowdrift`) заменяет v2 в каталоге. Установленные копии остаются на телефонах. В [motion.py](drift3/motion.py) сохранён облёт от фар через боковое окно к задним фонарям. На внешнем экране движение замедляется на 52 интервалах перед общей позой m113. На обычном телефоне паузы между фазами нет.
+
+В [car.py](drift3/car.py) используется [Porsche 911 992 от Kentik Khudosovtsev](https://www.blendkit.com/get-blendkit/c2015e97-3521-4966-bfb5-e6076ba5cdd5/). Это другой кузов 992. Модель из Blendkit, метаданные `royalty_free`, [условия](https://www.blendkit.com/docs/licenses/). Публикуются только готовые кадры и ролики. Исходный .blend оставить локально, SHA-256 `90e4fa82f986fc445665ae5f3233e47945f8351b05400daa756bca0ec194fcc3`. Перед Google Play проверить отдельно права на использование марки и дизайна.
+
+Дальний план использует [зимние Альпы, Christof Wagner, CC0](https://commons.wikimedia.org/wiki/File:Winter_in_den_Schweizer_Alpen_2024.jpg). Лес взят с зимней панорамы и проецируется на слои на разном расстоянии от камеры. Обочины, вешки и снег под колёсами рассчитаны в пространстве. Материалы и освещение с Poly Haven, CC0 — [Stierberg Sunrise](https://polyhaven.com/a/stierberg_sunrise), [Snowy Forest Path 01](https://polyhaven.com/a/snowy_forest_path_01), [Kloppenheim 06 Pure Sky](https://polyhaven.com/a/kloppenheim_06_puresky), [Snow Field Aerial](https://polyhaven.com/a/snow_field_aerial).
+
+Зависимости как у v2. Задать DRIFT_MODEL для новой модели и FFMPEG для кодировщика. Работать в чистой папке.
+
+```powershell
+$job = Join-Path $env:TEMP ("SnowDrift3-" + [guid]::NewGuid().ToString("N"))
+Copy-Item tools/pairs/drift3 $job -Recurse
+Copy-Item $env:DRIFT_MODEL "$job/alt.blend"
+Copy-Item tools/pairs/teasers.py $job
+Invoke-WebRequest -Uri "https://upload.wikimedia.org/wikipedia/commons/2/2b/Winter_in_den_Schweizer_Alpen_2024.jpg" -OutFile "$job/alps.jpg"
+$env:PYTHONPATH = (Resolve-Path .agents/skills/fold-flow-wallpaper-studio/scripts).Path
+python "$job/stock.py" stierberg_sunrise:4k:hdri:hdr stierberg_sunrise:16k:hdri:hdr snowy_forest_path_01:4k:hdri:hdr kloppenheim_06_puresky:8k:hdri:hdr snow_field_aerial:4k:Diffuse:jpg snow_field_aerial:4k:nor_gl:jpg
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python "$job/exposure.py"
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python "$job/sky.py"
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python "$job/car.py" -- cars 100
+python "$job/render.py" final
+python "$job/pack.py"
+```
+
+Сначала публикуются девять файлов из release/collection, затем запись из release/output.json заменяет предыдущую редакцию в списке. Старые файлы сохраняются для совместимости.
+
 ## Коллекция 25
 
 «Porsche 911 · Snow Drift» (`snowdrift_v2`, work `snowdrift`) заменяет первую редакцию. Прежние URL остаются для совместимости. В списке одна карточка. Обе ветви Fold состыкованы на центральной области m113. Отдельная временная шкала внешнего экрана с торможением за 52 интервала сохранена. На обычном телефоне проезд и занос идут непрерывно, кадрирование адаптируется к боковому виду. Работа камеры рассчитана в [motion.py](drift2/motion.py).
