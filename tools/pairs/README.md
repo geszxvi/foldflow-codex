@@ -22,6 +22,32 @@ python tools/pairs/encode.py frames/magnet collection magnetism_v1
 
 У пары с центральной фигурой форма целиком видна на внешнем экране, а при раскрытии разрастается до краёв. В полноэкранной композиции сцена с первого кадра выходит за края экрана. В обоих случаях 1080 пикселей по центру внутренней сцены в первой позе продолжают последнюю позу внешней. Верх и низ отличаются на 8 пикселей с каждого края из-за разной высоты видео.
 
+## Коллекция 29
+
+«Porsche 911 · Snow Drift» (`snowdrift_v6`, work `snowdrift`). [Сцена Unreal Engine 5.9](drift6/scene.py) снимается в Sequencer через Movie Render Queue, частота 60 кадров/с, четыре временных выборки на кадр. Проект использует DirectX 12, аппаратную трассировку лучей, Lumen и Nanite для снежных склонов и деревьев. В Blender подготавливаются сетки, рендер идёт в Unreal. Кузов, диски, передние колёса, водитель, свет фар, дорога и лес находятся в общей сцене. Дальний горный фон и небо созданы [материалом](drift6/sky.hlsl) из фотографических источников. Привязка выброса снега к траектории реализована [своим шейдером частиц](drift6/flakes.hlsl) со временем из Sequencer, без зависимости от состояния Niagara. Использованы свои сцена и анимация.
+
+Модель и права на исходные материалы указаны в [разделе 26](#коллекция-26). Перед выпуском в Google Play по-прежнему проверить использование марки. Не отправлять в Git модели, сгенерированные FBX, служебные папки UE и локальные конфигурации после работы редактора.
+
+Сборка в чистой рабочей папке. Воспроизвести шаги подготовки материалов из раздела 26 с деревом исходников drift4 в соседней папке `drift4`. В ней нужны car.py, alt.blend, stierberg_sunrise_4k.hdr, snowy_forest_path_01_4k.hdr, snow_field_aerial_4k.jpg, alps.jpg и sky.png. Сохранить структуру каталогов. Использовать версию Blender 5.3 с установленным OptiX, Python с NumPy, FFmpeg с libx264. В [run.ps1](drift6/run.ps1) проверить локальный путь редактора. Не отключать UE_SKIP_UBT_SDK_SETUP на машине студии.
+
+```powershell
+$job = "work/studio/drift6"
+Copy-Item tools/pairs/drift6 $job -Recurse
+Copy-Item tools/pairs/drift4/fir.py,tools/pairs/drift4/land.py,tools/pairs/teasers.py $job
+New-Item -ItemType Directory -Path "$job/Content","$job/User" -Force
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python "$job/export.py"
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python "$job/flakes.py"
+& "$job/run.ps1" assets.py
+python "$job/take.py" fold --build
+& "$job/run.ps1" scene.py
+python "$job/take.py" phone
+& "$job/run.ps1" scene.py
+$env:PYTHONPATH = (Resolve-Path .agents/skills/fold-flow-wallpaper-studio/scripts).Path
+python "$job/pack.py"
+```
+
+Проверить STUDIO MRQ success True и 316 файлов каждого прохода. В Fold общий кадр ue_0112.png служит финалом внешнего экрана и началом внутреннего. В phone меняются фокусное расстояние и наклон камеры для непрерывного вертикального проезда. Правило замены одной карточки сохраняется.
+
 ## Коллекция 28
 
 «Porsche 911 · Snow Drift» (`snowdrift_v5`, work `snowdrift`). Сохранены движение, автомобиль, окружение и кадрирование [редакции 27](#коллекция-27). [Шейдер](drift5/pass.glsl) обрабатывает фон до наложения автомобиля. Радиус размытия зависит от глубины относительно машины. Отдельный проход с учётом перемещения и поворота камеры имитирует съёмку с проводкой. Следы и метель у колёс остаются видимыми. На стыке у обеих частей одна поза и одинаковый эффект.
