@@ -1,0 +1,1 @@
+{"FileVersion":3,"EngineAssociation":"5.9","Plugins":[{"Name":"PythonScriptPlugin","Enabled":true},{"Name":"SequencerScripting","Enabled":true},{"Name":"MovieRenderPipeline","Enabled":true},{"Name":"EditorScriptingUtilities","Enabled":true},{"Name":"Niagara","Enabled":true}]}
