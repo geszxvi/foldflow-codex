@@ -116,13 +116,15 @@ final class Store {
     }
 
     static Lib.Item next(Context c){
-        Lib.Item it=upcoming(c);
-        if(it==null)return null;
-        SharedPreferences.Editor e=prefs(c).edit();
-        if(it.cover!=null)e.putString(activeKey(COVER),it.id);
-        if(it.inner!=null)e.putString(activeKey(INNER),it.id);
-        e.putLong(KEY_ROTATED_AT,System.currentTimeMillis()).apply();
-        markUsed(c,it.id);return it;
+        synchronized (Lib.class) {
+            Lib.Item it=upcoming(c);
+            if(it==null || !Lib.available(c, it.id))return null;
+            SharedPreferences.Editor e=prefs(c).edit();
+            if(it.cover!=null)e.putString(activeKey(COVER),it.id);
+            if(it.inner!=null)e.putString(activeKey(INNER),it.id);
+            e.putLong(KEY_ROTATED_AT,System.currentTimeMillis()).apply();
+            markUsed(c,it.id);return it;
+        }
     }
 
     /** Если включено расписание и пора — сменить обои. */

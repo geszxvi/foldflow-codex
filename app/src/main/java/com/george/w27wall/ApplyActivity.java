@@ -75,10 +75,18 @@ public class ApplyActivity extends Activity {
         b.putBoolean("cover",on[0]);b.putBoolean("inner",on[1]);
         b.putBoolean("icons",showIcons);b.putBoolean("dark",darkText);b.putBoolean("manual",toneTouched);
     }
-    private void saveMetadata(){
-        Lib.Item saved=Lib.get(this,item.id);
-        if(saved==null)return;
-        saved.name=item.name;saved.fav=item.fav;saved.kept=item.kept;Lib.put(this,saved);
+    private boolean saveMetadata() {
+        synchronized (Lib.class) {
+            Lib.Item saved = Lib.get(this, item.id);
+            if (saved != null) {
+                saved.name = item.name;
+                saved.fav = item.fav;
+                saved.kept = item.kept;
+                if (Lib.put(this, saved)) return true;
+            }
+        }
+        Lib.saveError(this);
+        return false;
     }
 
     private boolean built;
@@ -148,9 +156,10 @@ public class ApplyActivity extends Activity {
         if (!fresh) {
             int[] favI = {0};
             favI[0] = acts.add(item.fav ? R.drawable.ic_heart_on : R.drawable.ic_heart, L.t("Избранное"), () -> {
+                boolean kept = item.kept;
                 item.fav = !item.fav;
                 if (item.fav) item.kept = true;
-                saveMetadata();
+                if (!saveMetadata()) { item.fav = !item.fav; item.kept = kept; return; }
                 acts.setIcon(favI[0], item.fav ? R.drawable.ic_heart_on : R.drawable.ic_heart);
             });
             acts.add(R.drawable.ic_edit, L.t("Переименовать"), () -> rename(ttl));
@@ -425,7 +434,14 @@ public class ApplyActivity extends Activity {
         TextView ok = Glass.pill(this, L.t("Сохранить"), true);
         ok.setOnClickListener(v -> {
             String n = et.getText().toString().trim();
-            if (!n.isEmpty()) { item.name = n; item.kept = true; saveMetadata(); title.setText(n); }
+            if (!n.isEmpty()) {
+                String old = item.name;
+                boolean kept = item.kept;
+                item.name = n;
+                item.kept = true;
+                if (!saveMetadata()) { item.name = old; item.kept = kept; return; }
+                title.setText(n);
+            }
             d.dismiss();
         });
         box.addView(ok, lp(14));
@@ -601,10 +617,8 @@ public class ApplyActivity extends Activity {
                 runOnUiThread(()->{
                     if(isDestroyed()||isFinishing()){Lib.purge(this,copy);return;}
                     wait.dismiss();
-                    if (copy.staging != null) {
-                        MediaImport.stage(copy);
-                        MediaImport.drop(src.id);
-                    } else Lib.put(this,copy);
+                    MediaImport.stage(copy);
+                    MediaImport.drop(src.id);
                     item=copy;fresh=true;
                     getIntent().putExtra("item",copy.id).putExtra("fresh",true);
                     setResult(RESULT_CANCELED,new Intent().putExtra("item",copy.id).putExtra("fresh",true));

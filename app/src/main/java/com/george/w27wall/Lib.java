@@ -124,34 +124,48 @@ final class Lib {
 
     // ---------- чтение / запись ----------
 
-    // Список держим в памяти: раньше каждый экран заново читал и разбирал index.json по нескольку раз
+    // Caller snapshots are isolated from the cache. An unreadable index is never an empty library.
     private static List<Item> cache;
-    private static long cacheStamp = -1;
+    private static byte[] committedIndex;
+    private static final java.util.Set<String> pending = new java.util.HashSet<>();
 
-    static synchronized List<Item> all(Context c) {
-        File idx = new File(root(c), "index.json");
-        long stamp = idx.exists() ? idx.lastModified() ^ idx.length() : 0;
-        if (cache == null || stamp != cacheStamp) { cache = readAll(c); cacheStamp = stamp; }
-        List<Item> out = new ArrayList<>(cache.size());
-        for (Item it : cache) out.add(it.copy());          // копии — чужие правки не портят кэш
-        return out;
-    }
-
-    private static List<Item> readAll(Context c) {
-        List<Item> items = new ArrayList<>();
-        try { readIndex(c, items); } catch (Exception ignored) { }
+    private static List<Item> snapshot(Context c) throws Exception {
+        if (cache == null) {
+            List<Item> parsed = new ArrayList<>();
+            committedIndex = readIndex(c, parsed);
+            cache = parsed;
+        }
+        List<Item> items = new ArrayList<>(cache.size());
+        for (Item it : cache) items.add(it.copy());
         return items;
     }
 
-    private static void readIndex(Context c, List<Item> out) throws Exception {
-        File f = new File(root(c), "index.json");
-        if (!f.exists()) return;
-        byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
-        JSONArray arr = new JSONArray(new String(b, "UTF-8"));
+    static synchronized List<Item> all(Context c) {
+        try {
+            List<Item> items = snapshot(c);
+            if (!pending.isEmpty()) items.removeIf(i -> pending.contains(i.id));
+            return items;
+        } catch (Exception failed) { return new ArrayList<>(); }
+    }
+
+    private static byte[] readIndex(Context c, List<Item> out) throws Exception {
+        byte[] bytes = LibraryIndex.read(c);
+        if (bytes != null) parse(c, new JSONArray(new String(bytes, "UTF-8")), out);
+        return bytes;
+    }
+
+    private static void parse(Context c, JSONArray arr, List<Item> out) throws Exception {
+        java.util.Set<String> seen = new java.util.HashSet<>();
         for (int i = 0; i < arr.length(); i++) {
             JSONObject o = arr.getJSONObject(i);
             Item it = new Item();
             it.id = o.getString("id");
+            if (!LibraryIndex.safeId(it.id) || !seen.add(it.id)) throw new java.io.IOException("Invalid library ID");
+            for (String key : new String[]{"base", "cover", "inner"}) {
+                if (!o.has(key)) continue;
+                String src = o.getJSONObject(key).getString("src");
+                if (!src.matches("[a-zA-Z0-9_][a-zA-Z0-9_.-]*")) throw new java.io.IOException("Invalid slot");
+            }
             it.name = o.optString("name", L.t("Обои"));
             it.created = o.optLong("created");
             it.base = slotFrom(o.optJSONObject("base"));
@@ -184,21 +198,27 @@ final class Lib {
         return false;
     }
 
-    // Never replace an unreadable index with a single newly imported item.
     static synchronized boolean appendImport(Context c, Item item) {
-        if (item.staging != null) return false;
         try {
-            List<Item> items = new ArrayList<>();
-            readIndex(c, items);
-            for (Item old : items) if (old.id.equals(item.id)) return false;
+            List<Item> items = snapshot(c);
+            if (!validMedia(c, item) || find(items, item.id) != null) return false;
             items.add(0, item);
             return saveAll(c, items);
-        } catch (Exception unreadable) { return false; }
+        } catch (Exception failed) { return false; }
     }
 
-    static synchronized boolean saveAll(Context c, List<Item> items) {
-        File tmp = new File(root(c), "index.json.tmp");
-        File idx = new File(root(c), "index.json");
+    static synchronized boolean mergeBackup(Context c, JSONArray added) throws Exception {
+        List<Item> items = snapshot(c);
+        List<Item> restored = new ArrayList<>();
+        parse(c, added, restored);
+        for (Item it : restored) {
+            if (!validMedia(c, it) || find(items, it.id) != null) return false;
+            items.add(it);
+        }
+        return saveAll(c, items);
+    }
+
+    private static boolean saveAll(Context c, List<Item> items) {
         try {
             JSONArray arr = new JSONArray();
             for (Item it : items) {
@@ -220,18 +240,14 @@ final class Lib {
                 if (it.ready) o.put("ready",true);
                 arr.put(o);
             }
-            try (FileOutputStream os = new FileOutputStream(tmp)) {
-                os.write(arr.toString().getBytes("UTF-8"));
-            }
-            if (!tmp.renameTo(idx)) { tmp.delete(); return false; }
-        } catch (Exception failed) { tmp.delete(); return false; }
-        // The rename committed the index. A cache or notification failure must not undo the media move.
-        try {
-            cache = new ArrayList<>();
-            for (Item it : items) cache.add(it.copy());
-            cacheStamp = idx.lastModified() ^ idx.length();
-            Store.prefs(c).edit().putLong("library_rev", System.currentTimeMillis()).apply();
-        } catch (RuntimeException ignored) { cache = null; }
+            List<Item> verified = new ArrayList<>();
+            parse(c, arr, verified);
+            byte[] next = arr.toString().getBytes("UTF-8");
+            LibraryIndex.write(c, committedIndex, next);
+            committedIndex = next;
+            cache = verified;
+        } catch (Exception failed) { return false; }
+        notifyChanged(c);
         return true;
     }
 
@@ -241,126 +257,261 @@ final class Lib {
         return MediaImport.lookup(id);
     }
 
+    private static void notifyChanged(Context c) {
+        try {
+            Store.prefs(c).edit().putLong("library_rev", System.currentTimeMillis()).apply();
+        } catch (RuntimeException ignored) { } // The index has already committed.
+    }
+
+    static void saveError(Context c) {
+        String msg = root(c).getUsableSpace() < 1024 * 1024
+                ? L.t("Недостаточно свободного места") : L.t("Не удалось сохранить обои. Проверьте свободное место.");
+        android.widget.Toast.makeText(c, msg, android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    private static Item find(List<Item> items, String id) {
+        for (Item it : items) if (it.id.equals(id)) return it;
+        return null;
+    }
+
+    static synchronized boolean available(Context c, String id) {
+        Item it = get(c, id);
+        return it != null && !it.ready && validMedia(c, it);
+    }
+
+    private static boolean validMedia(Context c, Item it) {
+        if (it == null || it.staging != null || !LibraryIndex.safeId(it.id) || it.any() == null) return false;
+        for (Slot slot : new Slot[]{it.base, it.cover, it.inner}) {
+            if (slot == null) continue;
+            if (slot.src == null || !slot.src.matches("[a-zA-Z0-9_][a-zA-Z0-9_.-]*")) return false;
+            File f = source(c, it, slot);
+            if (!f.isFile() || f.length() <= 0) return false;
+        }
+        return true;
+    }
+
+    static synchronized boolean setOrigin(Context c, String id, String key) {
+        Item current = get(c, id);
+        if (current == null || !current.origin.isEmpty()) return true;
+        current.origin = key;
+        return put(c, current);
+    }
+
+    // Updates never resurrect an entry removed while an editor or worker was open.
     static synchronized boolean put(Context c, Item item) {
-        List<Item> items = all(c);
-        boolean found = false;
-        for (int i = 0; i < items.size(); i++) {
-            if (items.get(i).id.equals(item.id)) { items.set(i, item); found = true; }
-        }
-        if (!found) items.add(0, item);
-        return saveAll(c, items);
+        if (!validMedia(c, item) || pending.contains(item.id)) return false;
+        try {
+            List<Item> items = snapshot(c);
+            Item old = find(items, item.id);
+            if (old == null || old.ready != item.ready || !old.previous.equals(item.previous)) return false;
+            items.set(items.indexOf(old), item);
+            return saveAll(c, items);
+        } catch (Exception failed) { return false; }
     }
 
-    static synchronized void delete(Context c, String id) {
-        List<Item> items = all(c);
-        Item gone = null;
-        for (Item it : items) if (it.id.equals(id)) gone = it;
-        if (gone == null) return;
-        items.remove(gone);
-        File d = dir(c, gone);
-        File[] fs = d.listFiles();
-        if (fs != null) for (File f : fs) f.delete();
-        d.delete();
-        saveAll(c, items);
+    static synchronized boolean editSelection(Context c, java.util.Set<String> ids, String folder) {
+        try {
+            List<Item> items = snapshot(c);
+            boolean favorite = false;
+            for (Item it : items) if (ids.contains(it.id) && !it.fav) favorite = true;
+            for (Item it : items) if (ids.contains(it.id) && !pending.contains(it.id)) {
+                if (folder != null) it.folder = folder;
+                else it.fav = favorite;
+                if (folder != null || favorite) it.kept = true;
+            }
+            return saveAll(c, items);
+        } catch (Exception failed) { return false; }
     }
 
-    /**
-     * Склеить повторы в «Моих обоях»: обои из одного источника (одинаковая метка «откуда») и пары
-     * коллекции с одинаковым названием (в том числе разные версии одной пары). Остаются те, что стоят
-     * на экране, иначе избранные, иначе самые новые; экраны и история переводятся на оставшиеся.
-     * Возвращает, сколько повторов убрано. Не из главного потока.
-     */
-    static synchronized int dedupe(Context c) {
+    private static final String[] SCREEN_KEYS = {Store.activeKey(Store.COVER), Store.activeKey(Store.INNER),
+            Store.lockKey(Store.COVER), Store.lockKey(Store.INNER)};
+
+    static boolean active(Context c, String id) {
+        android.content.SharedPreferences prefs = Store.prefs(c);
+        for (String key : SCREEN_KEYS) if (id.equals(prefs.getString(key, null))) return true;
+        return false;
+    }
+
+    private static boolean replacing(List<Item> items, String id) {
+        for (Item it : items)
+            if (!it.ready && !it.previous.isEmpty() && (it.id.equals(id) || it.previous.equals(id))) return true;
+        return false;
+    }
+
+    // Hide for five seconds only in memory. A crash during Undo leaves the original index intact.
+    static synchronized List<Item> hideForUndo(Context c, List<String> ids) {
+        List<Item> hidden = new ArrayList<>();
         List<Item> items = all(c);
-        android.content.SharedPreferences p = Store.prefs(c);
-        String[] keys = {Store.activeKey(Store.COVER), Store.activeKey(Store.INNER), Store.lockKey(Store.COVER), Store.lockKey(Store.INNER)};
-        java.util.Set<String> used = new java.util.HashSet<>();
-        for (String k : keys) { String v = p.getString(k, null); if (v != null) used.add(v); }
-        java.util.Map<String, List<Item>> groups = new java.util.LinkedHashMap<>();
         for (Item it : items) {
-            if (!it.kept) continue;
-            String g = !it.origin.isEmpty() ? "o:" + it.origin : null;
-            if (g == null) continue;
-            groups.computeIfAbsent(g, x -> new ArrayList<>()).add(it);
-        }
-        int removed = 0;
-        android.content.SharedPreferences.Editor e = null;
-        for (List<Item> g : groups.values()) {
-            if (g.size() < 2) continue;
-            Item win = null;
-            for (Item it : g) {
-                if (win == null) { win = it; continue; }
-                boolean u = used.contains(it.id), wu = used.contains(win.id);
-                if (u != wu) { if (u) win = it; continue; }
-                if (it.fav != win.fav) { if (it.fav) win = it; continue; }
-                if (it.created > win.created) win = it;
+            if (ids.contains(it.id) && !active(c, it.id) && !replacing(items, it.id)) {
+                pending.add(it.id);
+                hidden.add(it);
             }
-            boolean fav = false;
-            for (Item it : g) fav |= it.fav;
-            for (Item it : g) {
-                if (it == win) continue;
-                if (e == null) e = p.edit();
-                for (String k : keys) if (it.id.equals(p.getString(k, null))) e.putString(k, win.id);
-                delete(c, it.id);
-                removed++;
-            }
-            if (fav && !win.fav) { Item w = get(c, win.id); if (w != null) { w.fav = true; put(c, w); } }
         }
-        if (e != null) e.apply();
-        if (removed > 0) Store.log(c, "убраны повторы в «Моих обоях»: " + removed);
-        return removed;
+        if (!hidden.isEmpty()) notifyChanged(c);
+        return hidden;
     }
 
-    /** Поставить новые обои на место старых: экраны, история и «избранное» переходят к новым, старые удаляются. */
-    static synchronized void replace(Context c, Item old, Item fresh) {
-        android.content.SharedPreferences p = Store.prefs(c);
-        android.content.SharedPreferences.Editor e = p.edit();
-        for (String k : new String[]{Store.activeKey(Store.COVER), Store.activeKey(Store.INNER), Store.lockKey(Store.COVER), Store.lockKey(Store.INNER)})
-            if (old.id.equals(p.getString(k, null))) e.putString(k, fresh.id);
-        String h = "," + p.getString("history", "") + ",";
-        if (h.contains("," + old.id + ",")) e.putString("history", h.replace("," + old.id + ",", "," + fresh.id + ",").replaceAll("^,|,$", ""));
-        e.apply();
-        Item n = get(c, fresh.id);
-        if (n != null) { n.fav |= old.fav; n.folder = old.folder; n.name = old.name; n.kept = true; n.previous=""; n.ready=false; put(c, n); }
-        delete(c, old.id);
-        Store.log(c, "обновлена версия: " + old.name);
+    static synchronized void undo(Context c, List<Item> hidden) {
+        for (Item it : hidden) pending.remove(it.id);
+        notifyChanged(c);
     }
 
-    /** Убрать из списка, но оставить файлы — чтобы можно было «Вернуть». */
-    static synchronized void accept(Context c, Item it) {
-        if (!it.ready && it.previous.isEmpty()) return;
-        Item old=it.previous.isEmpty()?null:get(c,it.previous);
-        it.kept=true; it.ready=false; it.previous="";
-        put(c,it);
-        if (old!=null && !old.id.equals(it.id)) replace(c,old,it);
+    static synchronized boolean finishDelete(Context c, List<Item> hidden) {
+        try {
+            List<Item> items = snapshot(c);
+            List<Item> gone = new ArrayList<>();
+            for (Item it : hidden) {
+                Item current = find(items, it.id);
+                if (current == null || !pending.contains(it.id) || active(c, it.id) || replacing(items, it.id))
+                    return false;
+                gone.add(current);
+            }
+            return retire(c, items, gone);
+        } catch (Exception failed) { return false; }
+        finally { undo(c, hidden); }
     }
 
-    static synchronized Item softDelete(Context c, String id) {
-        List<Item> items = all(c);
-        Item gone = null;
-        for (Item it : items) if (it.id.equals(id)) gone = it;
-        if (gone == null) return null;
-        items.remove(gone);
-        saveAll(c, items);
-        return gone;
+    // Background cleanup is limited to disposable entries. Never clear a screen assignment to delete a file.
+    static synchronized void delete(Context c, String id) {
+        try {
+            List<Item> items = snapshot(c);
+            Item it = find(items, id);
+            if (it == null || pending.contains(id) || replacing(items, id) || active(c, id)) return;
+            if (it.kept && !"builtin".equals(it.tag)) return;
+            retire(c, items, java.util.Collections.singletonList(it));
+        } catch (Exception ignored) { }
     }
 
-    /** Вернуть удалённое (файлы на месте). */
-    static synchronized void restore(Context c, Item it) {
-        List<Item> items = all(c);
-        for (Item x : items) if (x.id.equals(it.id)) return;
-        items.add(it);
-        items.sort((a, b) -> Long.compare(b.created, a.created));
-        saveAll(c, items);
+    private static boolean retire(Context c, List<Item> items, List<Item> gone) {
+        if (gone.isEmpty()) return true;
+        // A previous wallpaper switch may still be queued by SharedPreferences.apply().
+        // Flush it before removing the former active media, even after a process restart.
+        if (!Store.prefs(c).edit().putLong("library_rev", System.nanoTime()).commit()) return false;
+        return retireAfterFlush(c, items, gone);
     }
 
-    /** Окончательно стереть файлы удалённого. */
-    static void purge(Context c, Item it) {
-        if (get(c, it.id) != null) return;       // успели вернуть
-        File d = dir(c, it);
-        File[] fs = d.listFiles();
-        if (fs != null) for (File f : fs) f.delete();
-        d.delete();
+    private static boolean retireAfterFlush(Context c, List<Item> items, List<Item> gone) {
+        for (Item it : gone) {
+            if (active(c, it.id) || !LibraryIndex.mark(c, it.id)) return false;
+            items.remove(it);
+        }
+        if (!saveAll(c, items)) return false;
+        // One disk check per batch. Recheck the live assignments before each physical removal.
+        try {
+            if (java.util.Arrays.equals(committedIndex, LibraryIndex.read(c)))
+                for (Item it : gone) purgeUnreferenced(c, it.id);
+        } catch (Exception deferred) { /* recovery will retry the marked directories */ }
+        return true;
+    }
+
+    static synchronized void purgeRemoved(Context c, String id) {
+        if (!LibraryIndex.safeId(id) || active(c, id) || MediaImport.lookup(id) != null) return;
+        try {
+            if (cache == null) snapshot(c);
+            if (find(cache, id) != null || !java.util.Arrays.equals(committedIndex, LibraryIndex.read(c))) return;
+        } catch (Exception unreadable) { return; }
+        purgeUnreferenced(c, id);
+    }
+
+    private static void purgeUnreferenced(Context c, String id) {
+        if (cache == null || find(cache, id) != null || active(c, id) || MediaImport.lookup(id) != null) return;
+        File dir = new File(root(c), id);
+        if (java.nio.file.Files.isSymbolicLink(dir.toPath())) return;
+        ImportFiles.discard(dir);
+        if (!dir.exists()) LibraryIndex.forget(c, id);
+    }
+
+    static synchronized void purge(Context c, Item it) {
+        if (it.staging != null) {
+            if (MediaImport.lookup(it.id) == null) ImportFiles.discard(it.staging);
+        } else purgeRemoved(c, it.id);
+    }
+
+    /** Keep every active copy. Remove inactive duplicates in a single index transaction. */
+    static synchronized int dedupe(Context c) {
+        try {
+            List<Item> items = snapshot(c);
+            java.util.Set<String> origins = new java.util.HashSet<>(), duplicate = new java.util.HashSet<>();
+            for (Item it : items) if (it.kept && !it.ready && !it.origin.isEmpty() && !origins.add(it.origin))
+                duplicate.add(it.origin);
+            if (duplicate.isEmpty()) return 0;
+            java.util.Map<String, Item> winners = new java.util.HashMap<>();
+            List<Item> gone = new ArrayList<>();
+            for (Item it : items) {
+                if (!it.kept || it.ready || !duplicate.contains(it.origin) || pending.contains(it.id)
+                        || replacing(items, it.id) || !validMedia(c, it)) continue;
+                Item win = winners.get(it.origin);
+                if (win == null) { winners.put(it.origin, it); continue; }
+                boolean used = active(c, it.id), otherUsed = active(c, win.id);
+                if (used && otherUsed) continue;
+                boolean prefer = used != otherUsed ? used : it.fav != win.fav ? it.fav : it.created > win.created;
+                Item keep = prefer ? it : win;
+                keep.fav |= it.fav || win.fav;
+                winners.put(it.origin, keep);
+                gone.add(prefer ? win : it);
+            }
+            return retire(c, items, gone) ? gone.size() : 0;
+        } catch (Exception failed) { return 0; }
+    }
+
+    // A confirmed new version retains its predecessor ID until the screen preferences are durable.
+    // Preview-only downloads have ready=true and must never be accepted by startup recovery.
+    static synchronized boolean accept(Context c, Item edited) {
+        try {
+            List<Item> items = snapshot(c);
+            Item stored = find(items, edited.id);
+            if (stored == null || !validMedia(c, edited) || pending.contains(edited.id)) return false;
+            if (!stored.ready) {
+                if (!stored.previous.isEmpty()) return finishReplacement(c, stored.id);
+                return false;
+            }
+            Item fresh = edited.copy();
+            fresh.ready = false;
+            fresh.kept = true;
+            fresh.previous = stored.previous;
+            Item old = find(items, fresh.previous);
+            if (old == null || old.id.equals(fresh.id)) fresh.previous = "";
+            else {
+                if (pending.contains(old.id) || replacing(items, old.id) || !old.kept || old.ready
+                        || !"collection".equals(fresh.tag) || !"collection".equals(old.tag)) return false;
+                fresh.fav |= old.fav;
+                fresh.folder = old.folder;
+                fresh.name = old.name;
+            }
+            items.set(items.indexOf(stored), fresh);
+            if (!saveAll(c, items)) return false;
+            return fresh.previous.isEmpty() || finishReplacement(c, fresh.id);
+        } catch (Exception failed) { return false; }
+    }
+
+    private static boolean finishReplacement(Context c, String id) throws Exception {
+        List<Item> items = snapshot(c);
+        Item fresh = find(items, id);
+        if (fresh == null || fresh.ready || !fresh.kept || !validMedia(c, fresh)) return false;
+        Item old = find(items, fresh.previous);
+        if (old == null || old == fresh || pending.contains(old.id)
+                || !"collection".equals(fresh.tag) || !"collection".equals(old.tag)) return false;
+        android.content.SharedPreferences prefs = Store.prefs(c);
+        android.content.SharedPreferences.Editor edit = prefs.edit();
+        for (String key : SCREEN_KEYS) if (old.id.equals(prefs.getString(key, null))) edit.putString(key, id);
+        List<String> history = Store.history(c);
+        if (java.util.Collections.replaceAll(history, old.id, id))
+            edit.putString("history", String.join(",", new java.util.LinkedHashSet<>(history)));
+        if (!edit.putLong("library_rev", System.nanoTime()).commit()) return false;
+        fresh.previous = "";
+        return retireAfterFlush(c, items, java.util.Collections.singletonList(old));
+    }
+
+    static synchronized void recover(Context c) {
+        try {
+            List<Item> items = snapshot(c);
+            LibraryIndex.recover(c);
+            for (Item it : items) if (!it.ready && it.kept && !it.previous.isEmpty())
+                finishReplacement(c, it.id);
+        } catch (Exception failed) {
+            android.util.Log.w("FoldFlow", "Library recovery deferred");
+        }
     }
 
     private static Slot slotFrom(JSONObject o) {
@@ -417,9 +568,15 @@ final class Lib {
 
     static Item newItem(String name) {
         Item it = new Item();
-        it.id = UUID.randomUUID().toString().substring(0, 8);
+        it.id = UUID.randomUUID().toString();
         it.name = name;
         it.created = System.currentTimeMillis();
+        return it;
+    }
+
+    static Item prepareNew(Context c, String name) throws java.io.IOException {
+        Item it = newItem(name);
+        it.staging = MediaImport.files(c).create(true);
         return it;
     }
 
@@ -429,12 +586,20 @@ final class Lib {
         d.mkdirs();
         Slot s = new Slot();
         s.type = video ? "video" : "image";
-        s.src = "src_" + UUID.randomUUID().toString().substring(0, 6) + "." + ext;
+        s.src = "src_" + UUID.randomUUID().toString() + "." + ext;
         File dst = new File(d, s.src);
         try (OutputStream os = new FileOutputStream(dst)) {
             byte[] buf = new byte[1 << 16];
             int n;
-            while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+            long remaining = 0;
+            while ((n = in.read(buf)) > 0) {
+                if (remaining < n) {
+                    ImportFiles.checkSpace(d, ImportFiles.MIB);
+                    remaining = ImportFiles.MIB;
+                }
+                os.write(buf, 0, n);
+                remaining -= n;
+            }
         }
         return prepareSlot(c, it, s, dst);
     }
@@ -482,6 +647,8 @@ final class Lib {
                 s.h = bmp.getHeight();
             } finally { bmp.recycle(); }
         }
+        if (s.video() && (still(c, it, s, "start").length() == 0 || still(c, it, s, "mid").length() == 0))
+            throw new java.io.IOException("Missing video preview");
         return s;
     }
 
@@ -507,14 +674,11 @@ final class Lib {
     }
 
     static Item cutCopy(Context c,Item src,long start,long split,long end)throws Exception{
-        Item out=newItem(src.shown(c)+" · "+(split>0?L.t("Моя пара"):L.t("Мой фрагмент")));
+        Item out=prepareNew(c, src.shown(c)+" · "+(split>0?L.t("Моя пара"):L.t("Мой фрагмент")));
         out.kept=false;out.tag="studio";
-        if (src.staging != null) {
-            out.id = UUID.randomUUID().toString();
-            out.staging = MediaImport.files(c).create(true);
-        }
         File input=source(c,src,src.base);
         try{
+            ImportFiles.checkSpace(out.staging, input.length());
             out.cover=clip(c,out,input,start,split>0?split:end);
             out.inner=split>0?clip(c,out,input,split,end):out.cover.copy();
             out.base=out.cover.copy();
@@ -647,9 +811,9 @@ final class Lib {
 
         Slot s = new Slot();
         s.type = "image";
-        s.src = "auto_" + toScreen + "_" + UUID.randomUUID().toString().substring(0, 4) + ".jpg";
+        s.src = "auto_" + toScreen + "_" + UUID.randomUUID().toString() + ".jpg";
         try (OutputStream os = new FileOutputStream(new File(dir(c, it), s.src))) {
-            out.compress(Bitmap.CompressFormat.JPEG, 94, os);
+            if (!out.compress(Bitmap.CompressFormat.JPEG, 94, os)) throw new java.io.IOException();
         }
         s.w = W;
         s.h = H;

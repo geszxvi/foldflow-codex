@@ -70,21 +70,23 @@ final class Catalog {
 
     /** Скачать пару из каталога в «Мои обои». Не из главного потока. */
     static Lib.Item install(Context c, Entry e, Updater.Progress p) throws Exception {
-        Lib.Item it = Lib.newItem(e.name);
-        File tmp = new File(c.getCacheDir(), "cat.tmp");
-        if (e.cover != null) {
-            download(e.cover, tmp, pct -> { if (p != null) p.on(pct / 2); });
-            try (InputStream in = new java.io.FileInputStream(tmp)) { it.cover = Lib.importStream(c, it, in, isVideo(e.cover), ext(e.cover)); }
-        }
-        if (e.inner != null) {
-            download(e.inner, tmp, pct -> { if (p != null) p.on(50 + pct / 2); });
-            try (InputStream in = new java.io.FileInputStream(tmp)) { it.inner = Lib.importStream(c, it, in, isVideo(e.inner), ext(e.inner)); }
-        }
-        tmp.delete();
-        it.base = it.cover != null ? it.cover : it.inner;
-        Lib.put(c, it);
-        Store.prefs(c).edit().putString("catalog_got_" + e.id, it.id).apply();
-        return it;
+        Lib.Item it = Lib.prepareNew(c, e.name);
+        File tmp = new File(it.staging, "download.tmp");
+        try {
+            if (e.cover != null) {
+                download(e.cover, tmp, pct -> { if (p != null) p.on(pct / 2); });
+                try (InputStream in = new java.io.FileInputStream(tmp)) { it.cover = Lib.importStream(c, it, in, isVideo(e.cover), ext(e.cover)); }
+            }
+            if (e.inner != null) {
+                download(e.inner, tmp, pct -> { if (p != null) p.on(50 + pct / 2); });
+                try (InputStream in = new java.io.FileInputStream(tmp)) { it.inner = Lib.importStream(c, it, in, isVideo(e.inner), ext(e.inner)); }
+            }
+            it.base = it.cover != null ? it.cover : it.inner;
+            if (!tmp.delete()) throw new java.io.IOException("Temporary file");
+            MediaImport.savePrepared(c, it);
+            Store.prefs(c).edit().putString("catalog_got_" + e.id, it.id).apply();
+            return it;
+        } finally { ImportFiles.discard(it.staging); }
     }
 
     static boolean isVideo(String url) {

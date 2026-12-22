@@ -727,9 +727,14 @@ abstract class LibraryPart extends DiscoverPart {
         void start(android.content.Context app) {
             Bg.run(() -> {
                 Lib.Item loaded = null;
+                boolean noSpace = false;
                 try {
                     loaded = Collection.download(app, pair, old==null?"":old.id, pc -> transferUi.post(() -> progress(pc)));
-                } catch (Throwable e) { Store.log(app,L.t("коллекция: ") + e.getMessage()); }
+                } catch (Throwable e) {
+                    noSpace = e instanceof ImportFiles.Failure failure && failure.reason == ImportFiles.Reason.SPACE;
+                    Store.log(app,L.t("коллекция: ") + e.getMessage());
+                }
+                boolean storage = noSpace;
                 Lib.Item item = loaded;
                 transferUi.post(() -> {
                     done = true;
@@ -742,7 +747,7 @@ abstract class LibraryPart extends DiscoverPart {
                     latest=null;
                     if(host==null||host.isFinishing()||host.isDestroyed())return;
                     if(item!=null)host.reviewItem(item);
-                    else Toast.makeText(host,L.t("Не удалось загрузить. Нажмите ещё раз."),Toast.LENGTH_LONG).show();
+                    else Toast.makeText(host,storage ? L.t("Недостаточно свободного места") : L.t("Не удалось загрузить. Нажмите ещё раз."),Toast.LENGTH_LONG).show();
                 });
             });
         }
@@ -1034,11 +1039,7 @@ abstract class LibraryPart extends DiscoverPart {
         });
     }
     private void assignFolder(String name){
-        synchronized(Lib.class){
-            List<Lib.Item> all=Lib.all(this);
-            for(Lib.Item it:all)if(selected.contains(it.id)){it.folder=name;it.kept=true;}
-            Lib.saveAll(this,all);
-        }
+        if (!Lib.editSelection(this, selected, name)) { Lib.saveError(this); return; }
         selected.clear();selecting=false;refreshLibrary();
     }
     void updateSelectionBar() {
@@ -1059,11 +1060,7 @@ abstract class LibraryPart extends DiscoverPart {
                 if (selected.isEmpty()) { selecting = false; refreshLibrary(); } else updateSelectionBar();
             });
             bar.add(R.drawable.ic_heart, L.t("Избранное"), () -> {
-                List<Lib.Item> all = Lib.all(this);
-                boolean anyOff = false;
-                for (Lib.Item x : all) if (selected.contains(x.id) && !x.fav) anyOff = true;
-                for (Lib.Item x : all) if (selected.contains(x.id)) { x.fav = anyOff; if (anyOff) x.kept = true; }
-                Lib.saveAll(this, all);
+                if (!Lib.editSelection(this, selected, null)) { Lib.saveError(this); return; }
                 selecting = false; selected.clear(); refreshLibrary();
             });
             bar.add(R.drawable.ic_gallery,L.t("Переместить в папку"),this::fileSelection);
@@ -1090,46 +1087,56 @@ abstract class LibraryPart extends DiscoverPart {
 
     private LinearLayout undoBar;
     private final java.util.List<Lib.Item> pendingPurge = new java.util.ArrayList<>();
-    private final java.util.Map<String, String> pendingActive = new java.util.HashMap<>();
+    private final android.os.Handler undoTimer = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable purgeNow = () -> purgePending(true);
 
-    /** Удалить сразу из списка, а файлы стереть через 5 секунд — пока внизу есть «Вернуть». */
+    /** Пока видно «Вернуть», на диске ещё ничего не удалено. */
     void deleteItems(java.util.List<String> ids) {
-        purgePending(false);                              // прошлое удаление уже не вернуть
-        SharedPreferences.Editor e = prefs.edit();
-        for (String id : ids) {
-            Lib.Item gone = Lib.softDelete(this, id);
-            if (gone == null) continue;
-            pendingPurge.add(gone);
-            for (String s : new String[]{Store.COVER, Store.INNER})
-                for(String key:new String[]{Store.activeKey(s),Store.lockKey(s)})
-                    if(id.equals(prefs.getString(key,null))){pendingActive.put(key,id);e.remove(key);}
+        purgePending(false);
+        pendingPurge.addAll(Lib.hideForUndo(this, ids));
+        if (pendingPurge.size() < ids.size()) {
+            boolean active = false;
+            for (String id : ids) if (Lib.active(this, id)) active = true;
+            Toast.makeText(this, active ? L.t("Установленные обои оставлены. Сначала смените их на экранах.")
+                    : L.t("Не удалось удалить обои"), Toast.LENGTH_LONG).show();
         }
-        e.apply();
-        if (pendingPurge.isEmpty()) return;
+        if (pendingPurge.isEmpty()) { if (undoBar != null) undoBar.setVisibility(View.GONE); return; }
         showUndo(pendingPurge.size() == 1 ? "«" + pendingPurge.get(0).name + L.t("» удалены") : L.t("Удалено: ") + pendingPurge.size());
     }
 
     private void purgePending(boolean hide) {
-        root.removeCallbacks(purgeNow);
+        undoTimer.removeCallbacks(purgeNow);
         if (hide && undoBar != null)
             undoBar.animate().alpha(0f).setDuration(150).withEndAction(() -> { if (pendingPurge.isEmpty()) undoBar.setVisibility(View.GONE); }).start();
         java.util.List<Lib.Item> list = new java.util.ArrayList<>(pendingPurge);
         pendingPurge.clear();
-        pendingActive.clear();
-        if (!list.isEmpty()) Bg.run(() -> { for (Lib.Item it : list) Lib.purge(this, it); });
+        if (!list.isEmpty()) Bg.run(() -> {
+            if (Lib.finishDelete(this, list)) return;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                Toast.makeText(this, L.t("Не удалось удалить обои"), Toast.LENGTH_LONG).show();
+                refreshLibrary();
+            });
+        });
     }
 
     private void undoDelete() {
-        root.removeCallbacks(purgeNow);
-        SharedPreferences.Editor e = prefs.edit();
-        for (Lib.Item it : pendingPurge) Lib.restore(this, it);
-        for (java.util.Map.Entry<String, String> en : pendingActive.entrySet()) if (!prefs.contains(en.getKey())) e.putString(en.getKey(), en.getValue());
-        e.apply();
+        undoTimer.removeCallbacks(purgeNow);
+        Lib.undo(this, pendingPurge);
         pendingPurge.clear();
-        pendingActive.clear();
         if (undoBar != null) undoBar.animate().alpha(0f).setDuration(150).withEndAction(() -> undoBar.setVisibility(View.GONE)).start();
         refreshLibrary();
+    }
+
+    void cancelUndoOnDestroy() {
+        undoTimer.removeCallbacks(purgeNow);
+        if (!pendingPurge.isEmpty()) Lib.undo(this, pendingPurge);
+        pendingPurge.clear();
+    }
+
+    void reattachUndo() {
+        if (pendingPurge.isEmpty() || undoBar == null) return;
+        showUndo(((TextView) undoBar.getChildAt(0)).getText().toString());
     }
 
     private void showUndo(String text) {
@@ -1152,12 +1159,13 @@ abstract class LibraryPart extends DiscoverPart {
             root.addView(undoBar, l);
         }
         ((TextView) undoBar.getChildAt(0)).setText(text);
+        undoBar.animate().cancel();
         undoBar.setVisibility(View.VISIBLE);
         undoBar.setAlpha(0f);
         undoBar.setTranslationY(dp(16));
         undoBar.animate().alpha(1f).translationY(0).setDuration(220).start();
-        root.removeCallbacks(purgeNow);
-        root.postDelayed(purgeNow, 5000);
+        undoTimer.removeCallbacks(purgeNow);
+        undoTimer.postDelayed(purgeNow, 5000);
     }
 
     // ---------- место на телефоне ----------
@@ -1336,45 +1344,41 @@ abstract class LibraryPart extends DiscoverPart {
      * Поставить с выбором, куда: "both" — рабочий стол и блокировка, "home" — только рабочий стол
      * (блокировка сохраняет прежние обои), "lock" — только экран блокировки.
      */
-    void applyTo(Lib.Item it, String target, String... screens) {
-        // цвет текста поверх обоев: светлые или тёмные — при необходимости предложить другой вариант обоев
-        if (!"lock".equals(target) && !skipTone) getWindow().getDecorView().postDelayed(() -> Tone.check(this, this::launchPicker), 900);
-        skipTone = false;
-        if ("both".equals(target)) {
+    boolean applyTo(Lib.Item it, String target, String... screens) {
+        boolean lockOnly = "lock".equals(target);
+        synchronized (Lib.class) {
+            if (!Lib.available(this, it.id)) { Lib.saveError(this); return false; }
             SharedPreferences.Editor e = prefs.edit();
-            for (String s : screens) e.remove(Store.lockKey(s));
-            e.apply();
-            apply(it, screens);
-            return;
-        }
-        SharedPreferences.Editor e = prefs.edit();
-        if ("lock".equals(target)) {
             for (String s : screens) {
-                if (it.id.equals(prefs.getString(Store.activeKey(s), null))) e.remove(Store.lockKey(s));
-                else e.putString(Store.lockKey(s), it.id);
+                String home = Store.activeKey(s), lock = Store.lockKey(s);
+                String current = prefs.getString(home, null);
+                if (lockOnly) {
+                    if (it.id.equals(current)) e.remove(lock);
+                    else e.putString(lock, it.id);
+                    continue;
+                }
+                if ("both".equals(target)) e.remove(lock);
+                else if ("home".equals(target)) {
+                    // Смена только рабочего стола сохраняет прежнюю блокировку.
+                    if (prefs.getString(lock, null) == null && current != null && !current.equals(it.id))
+                        e.putString(lock, current);
+                    if (it.id.equals(prefs.getString(lock, null))) e.remove(lock);
+                }
+                e.putString(home, it.id);
             }
+            if (!lockOnly) lastApplyAt = System.currentTimeMillis();
             e.apply();
             Store.markUsed(this, it.id);
+        }
+        if (target != null) {
+            if (!lockOnly && !skipTone) getWindow().getDecorView().postDelayed(() -> Tone.check(this, this::launchPicker), 900);
+            skipTone = false;
+        }
+        if (lockOnly) {
             Toast.makeText(this, L.t("Поставлены на экран блокировки"), Toast.LENGTH_SHORT).show();
             if ("library".equals(tab)) refreshLibrary(); else build();
-            return;
+            return true;
         }
-        // только рабочий стол: если отдельной блокировки ещё нет — она сохраняет текущие обои
-        for (String s : screens) {
-            String cur = prefs.getString(Store.activeKey(s), null);
-            if (prefs.getString(Store.lockKey(s), null) == null && cur != null && !cur.equals(it.id)) e.putString(Store.lockKey(s), cur);
-            if (it.id.equals(prefs.getString(Store.lockKey(s), null))) e.remove(Store.lockKey(s));
-        }
-        e.apply();
-        apply(it, screens);
-    }
-
-    void apply(Lib.Item it, String... screens) {
-        lastApplyAt = System.currentTimeMillis();
-        Store.markUsed(this, it.id);
-        SharedPreferences.Editor e = prefs.edit();
-        for (String s : screens) e.putString(Store.activeKey(s), it.id);
-        e.apply();
         boolean need = false;
         for (String s : screens) if (!installed(s)) need = true;
         if (need) {
@@ -1387,6 +1391,11 @@ abstract class LibraryPart extends DiscoverPart {
         } else {
             build();
         }
+        return true;
+    }
+
+    void apply(Lib.Item it, String... screens) {
+        applyTo(it, null, screens);
     }
 
     /** Выбор обоев для одного экрана прямо здесь, без перехода в «Мои обои». */

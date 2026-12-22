@@ -106,7 +106,10 @@ public final class PairEditor extends Activity {
                     Lib.Item result=Lib.cutCopy(this,src,time[0]*1000L,fold?time[1]*1000L:0,time[2]*1000L);
                     runOnUiThread(()->{
                         if(!alive()){Lib.purge(this,result);return;}
-                        working=false;draft=result;Lib.put(this,draft);align();
+                        working=false;
+                        MediaImport.stage(result);
+                        draft=result;
+                        align();
                     });
                 }catch(Exception e){failure();}
             });
@@ -168,7 +171,10 @@ public final class PairEditor extends Activity {
             capture();startActivity(Lib.preview(this,draft).putExtra("sequence",fold));
         });
         button(L.t("Сохранить копию"),true,()->{
-            capture();draft.kept=true;Lib.put(this,draft);draft=null;
+            capture();
+            draft.kept=true;
+            if (!MediaImport.save(this,draft)) { draft.kept=false; return; }
+            draft=null;
             Toast.makeText(this,L.t("Сохранено в «Мои обои»"),Toast.LENGTH_SHORT).show();finish();
         });
         button(L.t("Изменить фрагмент"),false,()->{discard();timeline();});
@@ -179,7 +185,10 @@ public final class PairEditor extends Activity {
         draft.inner.crop=fold?right.getCrop():draft.cover.crop.clone();
     }
     private void discard(){
-        if(draft!=null&&!draft.kept)Lib.delete(this,draft.id);
+        if(draft!=null&&!draft.kept) {
+            if (draft.staging != null) MediaImport.drop(draft.id);
+            else Lib.delete(this,draft.id);
+        }
         draft=null;left=right=null;
     }
     @Override public void onBackPressed(){

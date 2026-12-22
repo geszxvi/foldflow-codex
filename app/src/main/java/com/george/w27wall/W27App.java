@@ -22,7 +22,10 @@ public class W27App extends Application {
             for (java.io.File f : files) if (f.isFile() && !f.delete()) cleared = false;
             prefs.edit().remove("fx_hinge_pairs").putBoolean("cleanup_hinge_159", cleared).apply();
         });
-        Bg.run(() -> MediaImport.cleanPreviousRuns(this));
+        Bg.run(() -> {
+            Lib.recover(this);
+            MediaImport.cleanPreviousRuns(this);
+        });
         Bg.run(() -> Net.trimCache(this));      // потолок кэша — 300 МБ
         Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {

@@ -152,7 +152,7 @@ final class Collection {
 
     /** Скачать пару и собрать обои (ещё не сохранённые — сохранятся, если применить или нажать «Сохранить»). Не из главного потока. */
     static Lib.Item download(Context c, Pair p, String previous, Updater.Progress prog) throws Exception {
-        Lib.Item it = Lib.newItem("Fold Flow 2 · " + p.name);
+        Lib.Item it = Lib.prepareNew(c, "Fold Flow 2 · " + p.name);
         it.tag = "collection";
         it.origin = origin(c, p);
         it.scene = p.scene;
@@ -169,6 +169,9 @@ final class Collection {
         int split=phone?95:total>0&&p.coverBytes>0&&p.innerBytes>0?(int)(94*p.coverBytes/total):40;
         boolean complete=false;
         try {
+            long estimate = phone ? p.phoneBytes : total;
+            if (estimate > 0 && estimate < Long.MAX_VALUE / 3)
+                ImportFiles.checkSpace(dir, 2 * estimate);
             Catalog.download(phone?p.phone:p.cover,a,prog==null?null:x->prog.on(x*split/100));
             if (!phone) Catalog.download(p.inner,b,prog==null?null:x->prog.on(split+x*(94-split)/100));
             try (InputStream in=new java.io.FileInputStream(a)) { it.cover=Lib.importStream(c,it,in,!live,ext); }
@@ -177,7 +180,7 @@ final class Collection {
             if(phone) it.inner=it.cover.copy();
             else try (InputStream in=new java.io.FileInputStream(b)) { it.inner=Lib.importStream(c,it,in,!live,ext); }
             it.base=phone?it.cover:it.inner;
-            Lib.put(c,it);
+            MediaImport.savePrepared(c, it);
             complete=true;
             if(prog!=null)prog.on(100);
             return it;

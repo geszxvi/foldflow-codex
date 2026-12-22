@@ -284,7 +284,7 @@ abstract class HostBase extends Activity {
     boolean skipTone;
     abstract void askLockReinstall();
     abstract void apply(Lib.Item it, String... screens);
-    abstract void applyTo(Lib.Item it, String target, String... screens);
+    abstract boolean applyTo(Lib.Item it, String target, String... screens);
     abstract void openCrop(String id, String[] screens);
     abstract void openPreview(String id);
     abstract void pickFile();

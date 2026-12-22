@@ -961,15 +961,18 @@ final class AiPane {
                 Lib.Item same = Lib.byOrigin(a, it.origin);
                 if (same != null) id = same.id;
                 else {
-                    Lib.Slot si = null, sc = null;
-                    if (in != null) try (java.io.InputStream s = new java.io.FileInputStream(in)) { si = Lib.importStream(a, it, s, false, "jpg"); }
-                    if (cv != null) try (java.io.InputStream s = new java.io.FileInputStream(cv)) { sc = Lib.importStream(a, it, s, false, "jpg"); }
-                    Lib.Slot base = si != null ? si : sc;
-                    it.base = base;
-                    it.inner = Smart.slotFor(a, it, si != null ? si : sc, Store.INNER);
-                    it.cover = Smart.slotFor(a, it, sc != null ? sc : si, Store.COVER);
-                    Lib.put(a, it);
-                    id = it.id;
+                    it.staging = MediaImport.files(a).create(true);
+                    try {
+                        Lib.Slot si = null, sc = null;
+                        if (in != null) try (java.io.InputStream s = new java.io.FileInputStream(in)) { si = Lib.importStream(a, it, s, false, "jpg"); }
+                        if (cv != null) try (java.io.InputStream s = new java.io.FileInputStream(cv)) { sc = Lib.importStream(a, it, s, false, "jpg"); }
+                        Lib.Slot base = si != null ? si : sc;
+                        it.base = base;
+                        it.inner = Smart.slotFor(a, it, si != null ? si : sc, Store.INNER);
+                        it.cover = Smart.slotFor(a, it, sc != null ? sc : si, Store.COVER);
+                        MediaImport.savePrepared(a, it);
+                        id = it.id;
+                    } finally { ImportFiles.discard(it.staging); }
                 }
             } catch (Throwable e) { Store.log(a, "ИИ сохранение: " + e.getMessage()); }
             String fid = id;

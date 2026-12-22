@@ -203,21 +203,23 @@ abstract class DiscoverPart extends ScreensPart {
             }
             if (!match.isEmpty()) b = match.get((int) (Math.random() * match.size()));
         }
-        Lib.Item it = Lib.newItem(L.t("Находка · ") + topic);
+        Lib.Item it = Lib.prepareNew(this, L.t("Находка · ") + topic);
         it.tag = "surprise";
         it.kept = false;
-        Lib.Slot sa = importHit(it, a), sb = b != null ? importHit(it, b) : null;
-        it.base = sa;
-        if (sb == null) { it.cover = Smart.slotFor(this, it, sa, Store.COVER); it.inner = Smart.slotFor(this, it, sa, Store.INNER); }
-        else {
-            // более вытянутая по высоте — на узкий внешний экран
-            boolean aTaller = sa.h / (float) Math.max(1, sa.w) >= sb.h / (float) Math.max(1, sb.w);
-            it.cover = Smart.slotFor(this, it, aTaller ? sa : sb, Store.COVER);
-            it.inner = Smart.slotFor(this, it, aTaller ? sb : sa, Store.INNER);
-        }
-        Lib.put(this, it);
-        if (clean) cleanSurprises(it.id);
-        return it;
+        try {
+            Lib.Slot sa = importHit(it, a), sb = b != null ? importHit(it, b) : null;
+            it.base = sa;
+            if (sb == null) { it.cover = Smart.slotFor(this, it, sa, Store.COVER); it.inner = Smart.slotFor(this, it, sa, Store.INNER); }
+            else {
+                // более вытянутая по высоте — на узкий внешний экран
+                boolean aTaller = sa.h / (float) Math.max(1, sa.w) >= sb.h / (float) Math.max(1, sb.w);
+                it.cover = Smart.slotFor(this, it, aTaller ? sa : sb, Store.COVER);
+                it.inner = Smart.slotFor(this, it, aTaller ? sb : sa, Store.INNER);
+            }
+            MediaImport.savePrepared(this, it);
+            if (clean) cleanSurprises(it.id);
+            return it;
+        } finally { ImportFiles.discard(it.staging); }
     }
 
     /** Неоставленные сюрпризы не копятся: хранятся три последних, стоящие на экранах не трогаем. */
@@ -225,13 +227,13 @@ abstract class DiscoverPart extends ScreensPart {
         String c = prefs.getString(Store.activeKey(Store.COVER), ""), in = prefs.getString(Store.activeKey(Store.INNER), "");
         int n = 0;
         for (Lib.Item x : Lib.all(this)) {
-            if (x.kept || x.id.equals(keepId)) continue;
+            if (x.kept || !"surprise".equals(x.tag) || x.id.equals(keepId)) continue;
             if (++n > 2 && !x.id.equals(c) && !x.id.equals(in)) Lib.delete(this, x.id);
         }
     }
 
     Lib.Slot importHit(Lib.Item it, Sources.Hit h) throws Exception {
-        java.io.File f = new java.io.File(getCacheDir(), "surprise_" + Math.abs(h.id.hashCode()) + (h.video ? ".mp4" : ".jpg"));
+        java.io.File f = new java.io.File(it.staging, "download.tmp");
         Catalog.download(h.full, f, null);
         try (java.io.InputStream in = new java.io.FileInputStream(f)) {
             return Lib.importStream(this, it, in, h.video, h.video ? "mp4" : "jpg");

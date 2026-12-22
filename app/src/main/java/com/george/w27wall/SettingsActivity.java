@@ -42,18 +42,15 @@ public class SettingsActivity extends SettingsPart {
         if (prefs.contains("sync")) prefs.edit().remove("sync").apply();   // настройка убрана
         if (prefs.contains("colors_test")) prefs.edit().remove("colors_test").apply();   // проверка убрана
         if (!prefs.getBoolean("origin_keys", false)) {     // отпечатки для уже сохранённых обоев — чтобы и их не дублировать
-            prefs.edit().putBoolean("origin_keys", true).apply();
             Bg.run(() -> {
                 java.util.List<Lib.Item> all = Lib.all(getApplicationContext());
                 for (Lib.Item it : all) {
                     if (!it.origin.isEmpty() || it.base == null) continue;
                     String k = Lib.fileKey(Lib.source(getApplicationContext(), it, it.base));
                     if (k.isEmpty()) continue;
-                    Lib.Item cur = Lib.get(getApplicationContext(), it.id);
-                    if (cur == null) continue;
-                    cur.origin = k;
-                    Lib.put(getApplicationContext(), cur);
+                    if (!Lib.setOrigin(getApplicationContext(), it.id, k)) return;
                 }
+                prefs.edit().putBoolean("origin_keys", true).apply();
             });
         }
         Bg.run(() -> {                                   // повторы в «Моих обоях» склеиваются при каждом запуске
@@ -295,9 +292,7 @@ public class SettingsActivity extends SettingsPart {
         Bg.run(() -> {
             android.content.SharedPreferences.Editor e = prefs.edit();
             for (Lib.Item it : Lib.all(this)) {
-                if (!"builtin".equals(it.tag) && (it.name == null || !it.name.startsWith("W27 ·"))) continue;
-                for (String k : new String[]{Store.activeKey(Store.COVER), Store.activeKey(Store.INNER), Store.lockKey(Store.COVER), Store.lockKey(Store.INNER)})
-                    if (it.id.equals(prefs.getString(k, null))) e.remove(k);
+                if (!"builtin".equals(it.tag)) continue;
                 Lib.delete(this, it.id);
             }
             e.putBoolean("builtin_gone", true).apply();
@@ -339,6 +334,7 @@ public class SettingsActivity extends SettingsPart {
     @Override
     protected void onDestroy() {
         releasePreview();
+        cancelUndoOnDestroy();
         if (isFinishing()) MediaImport.drop(pendingImportId);
         super.onDestroy();
     }
@@ -385,6 +381,7 @@ public class SettingsActivity extends SettingsPart {
             return ins;
         });
         setContentView(root);
+        reattachUndo();
         currentPage = null;
     }
 
@@ -673,7 +670,6 @@ public class SettingsActivity extends SettingsPart {
             if (data.getBooleanExtra("deleted", false)) { deleteItem(id); refreshLibrary(); return; }
             boolean fresh = data.getBooleanExtra("fresh", false);
             if (res == RESULT_OK) {
-                Lib.accept(this,it);
                 String[] sc = data.getStringArrayExtra("screens");
                 if (sc != null && sc.length > 0) {
                     boolean need = false;
@@ -682,7 +678,7 @@ public class SettingsActivity extends SettingsPart {
                     boolean hasTone = data.hasExtra("tone_light");
                     boolean toneLight = data.getBooleanExtra("tone_light", false);
                     if (hasTone) { prefs.edit().putBoolean(Tone.KEY, toneLight).apply(); skipTone = true; }
-                    applyTo(it, tgt, sc);
+                    if (!applyTo(it, tgt, sc)) return;
                     Bg.run(() -> { if (Lib.dedupe(getApplicationContext()) > 0) runOnUiThread(this::refreshLibrary); });
                     Boolean nowTone = Tone.lightOn(this, here);
                     if (!need && hasTone && nowTone != null && nowTone != toneLight) {
@@ -693,7 +689,6 @@ public class SettingsActivity extends SettingsPart {
                     else if (!need) Toast.makeText(this, L.t("Готово — обои применены"), Toast.LENGTH_SHORT).show();
                 }
             } else if (res == RESULT_FIRST_USER) {
-                Lib.accept(this,it);
                 Toast.makeText(this, L.t("Сохранено в «Мои обои»"), Toast.LENGTH_SHORT).show();
                 refreshLibrary();
                 Bg.run(() -> { if (Lib.dedupe(getApplicationContext()) > 0) runOnUiThread(this::refreshLibrary); });

@@ -428,6 +428,7 @@ final class SurpriseDeck {
     private void decide(boolean keep) {
         if (cur == null || card == null) return;
         Lib.Item it = cur;
+        if (keep && !saveFind(it)) { springBack(card); return; }
         View v = card;
         cur = null;
         curBm = null;
@@ -444,8 +445,6 @@ final class SurpriseDeck {
         if (keep) liked++;
         if (dots != null) dots.set(decided, shown);
         if (keep) {
-            it.kept = true;
-            Lib.put(host, it);
             ring.setAlpha(1f);
             ring.animate().alpha(0f).setStartDelay(260).setDuration(420).start();
             // «нравится»: карточка взлетает вправо и уменьшается, в центре вспыхивает сердце
@@ -496,11 +495,18 @@ final class SurpriseDeck {
     }
 
     /** Нажатие на карточку — окно «Применить» с этими обоями (находка считается сохранённой). */
+    private boolean saveFind(Lib.Item it) {
+        it.kept = true;
+        if (Lib.put(host, it)) return true;
+        it.kept = false;
+        Lib.saveError(host);
+        return false;
+    }
+
     private void openApply() {
         if (cur == null) return;
         Lib.Item it = cur;
-        it.kept = true;
-        Lib.put(host, it);
+        if (!saveFind(it)) return;
         cur = null;
         dismiss();
         host.openApply(it.id);

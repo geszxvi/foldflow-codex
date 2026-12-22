@@ -8,7 +8,6 @@ import android.graphics.BitmapFactory;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Process;
-import android.widget.Toast;
 
 import java.io.File;
 import java.io.IOException;
@@ -161,14 +160,33 @@ final class MediaImport {
 
     static boolean save(Context c, Lib.Item item) {
         if (item.staging == null) {
-            if (Lib.put(c, item)) return true;
+            if (item.ready ? Lib.accept(c, item) : Lib.put(c, item)) return true;
+            if (item.ready) {
+                Lib.Item saved = Lib.get(c, item.id);
+                if (saved != null && !saved.ready && !saved.previous.isEmpty()) {
+                    android.widget.Toast.makeText(c, L.t("Обе версии сохранены. Повторим замену при следующем запуске."),
+                            android.widget.Toast.LENGTH_LONG).show();
+                    return false;
+                }
+            }
         } else {
             synchronized (Lib.class) {
                 if (commit(c, item)) return true;
             }
         }
-        Toast.makeText(c, L.t("Не удалось сохранить обои. Проверьте свободное место."), Toast.LENGTH_LONG).show();
+        Lib.saveError(c);
         return false;
+    }
+
+    // Downloads are fully prepared off the UI thread, with the same crash recovery as gallery imports.
+    static void savePrepared(Context c, Lib.Item item) throws IOException {
+        synchronized (Lib.class) {
+            if (item.staging == null) throw new IOException("Missing media staging");
+            stage(item);
+            try {
+                if (!commit(c, item)) throw new IOException("Library write failed");
+            } finally { drop(item.id); }
+        }
     }
 
     private static boolean commit(Context c, Lib.Item item) {
@@ -205,7 +223,7 @@ final class MediaImport {
                 if (java.nio.file.Files.isSymbolicLink(dir.toPath())) return;
                 if (mark.isFile()) {
                     try {
-                        if (Lib.indexed(c, id)) mark.delete();
+                        if (Lib.indexed(c, id) || Lib.active(c, id)) mark.delete();
                         else {
                             // Move only our own unfinished draft back before discarding it.
                             File tmp = new File(ticket.getParentFile(), id);

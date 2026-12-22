@@ -180,6 +180,7 @@ final class Backup {
 
     private static int restore(Context c,Plan plan,File tmp,boolean transfer,char[] pass)throws Exception{
         SharedPreferences.Editor ed=Store.prefs(c).edit();
+        java.util.Map<String,String> screens = new java.util.HashMap<>();
         if(transfer){
             String uid=plan.encrypted!=null?new String(crypt(false,pass,plan.encrypted),"UTF-8"):plan.old;
             if(uid==null||!uid.matches("ff_[A-Za-z0-9]{21}"))throw new java.io.IOException();
@@ -191,7 +192,8 @@ final class Backup {
             JSONObject o=plan.settings.getJSONObject(k);
             if(k.startsWith("active_")){
                 String id=o.getString("v");
-                if(!id.matches("[a-zA-Z0-9_-]+")||(!new File(tmp,"library/"+id).isDirectory()&&Lib.get(c,id)==null))continue;
+                if (LibraryIndex.safeId(id)) screens.put(k, id);
+                continue;
             }
             switch(o.getString("t")){
                 case "b":ed.putBoolean(k,o.getBoolean("v"));break;
@@ -201,8 +203,7 @@ final class Backup {
             }
         }
         synchronized(Lib.class){
-            File index=new File(Lib.root(c),"index.json");
-            JSONArray merged=index.exists()?new JSONArray(new String(java.nio.file.Files.readAllBytes(index.toPath()),"UTF-8")):new JSONArray();
+            JSONArray merged=new JSONArray();
             List<File> added=new java.util.ArrayList<>();
             try{
                 for(int i=0;i<plan.items.length();i++){
@@ -210,16 +211,16 @@ final class Backup {
                     String id=o.getString("id");
                     File dst=new File(Lib.root(c),id);
                     if(dst.exists()||Lib.get(c,id)!=null)continue;
-                    if(!new File(tmp,"library/"+id).renameTo(dst))throw new java.io.IOException();
+                    if(!LibraryIndex.mark(c,id) || !new File(tmp,"library/"+id).renameTo(dst))
+                        throw new java.io.IOException();
                     added.add(dst);merged.put(o);
                 }
-                if(!added.isEmpty()){
-                    File next=new File(tmp,"merged.json");
-                    java.nio.file.Files.write(next.toPath(),merged.toString().getBytes("UTF-8"));
-                    if(!next.renameTo(index))throw new java.io.IOException();
-                }
-            }catch(Exception e){for(File dir:added)deleteTree(dir);throw e;}
-            ed.putLong("library_rev",System.currentTimeMillis()).commit();
+                if(!added.isEmpty() && !Lib.mergeBackup(c,merged))throw new java.io.IOException();
+            }catch(Exception e){for(File dir:added)Lib.purgeRemoved(c, dir.getName());throw e;}
+            for(File dir:added)LibraryIndex.forget(c,dir.getName());
+            for (Map.Entry<String,String> screen : screens.entrySet())
+                if (Lib.available(c, screen.getValue())) ed.putString(screen.getKey(), screen.getValue());
+            if(!ed.putLong("library_rev",System.currentTimeMillis()).commit())throw new java.io.IOException();
             return added.size();
         }
     }
