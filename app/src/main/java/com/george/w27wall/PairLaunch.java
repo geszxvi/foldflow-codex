@@ -54,11 +54,17 @@ final class PairLaunch {
         if (identity.equals(prefs.getString(key, ""))) return true;
         String old = magnet ? "e8204fbc4c24c913a35fb8dcd0bea7404da77424ede830f778ca1b918177a4c6"
                 : "589fb03b82c229f6f8416763d0505949077bfc25b9ddce87fab0718330f6c55e";
-        String updated = magnet ? "1faae3fb15938dd0be6b717cb00360bcd845c03ddb7582092beb272f521114e5"
-                : "2abaa0932302f32d8e969225cffdfc0c6ef6b21dff510cc324d033c4ea9da1ae";
-        if (!old.equals(digest(orig)) || !updated.equals(digest(fast))) return false;
+        if (!old.equals(digest(orig)) || !legacyMedia(name).hash.equals(digest(fast))) return false;
         prefs.edit().putString(key, identity).apply();
         return true;
+    }
+
+    private static CollectionFiles.Media legacyMedia(String name) throws Exception {
+        boolean magnet = "magnetism_v1".equals(name);
+        return new CollectionFiles.Media(CollectionFiles.V30, name + "_fast_inner.mp4",
+                magnet ? "1faae3fb15938dd0be6b717cb00360bcd845c03ddb7582092beb272f521114e5"
+                        : "2abaa0932302f32d8e969225cffdfc0c6ef6b21dff510cc324d033c4ea9da1ae",
+                magnet ? 7677642L : 2593130L);
     }
 
     static boolean open(Context app, MediaPlayer player, String origin, File original) throws Exception {
@@ -80,15 +86,16 @@ final class PairLaunch {
             String name = legacy(it.origin, src);
             if (name == null) continue;
             File target = cut(src);
-            File tmp = new File(app.getCacheDir(), name + ".fast.part");
+            File tmp = null;
             try {
                 if (verified(app, name, src, target)) continue;
-                Catalog.download(Collection.BASE + name + "_fast_inner.mp4", tmp, null);
+                tmp = MediaImport.files(app).create(false);
+                legacyMedia(name).download(tmp, null);
                 if (verified(app, name, src, tmp) && tmp.renameTo(target))
                     Store.prefs(app).edit().putLong(READY + it.id, System.currentTimeMillis()).apply();
             } catch (Exception ignored) {
                 Store.log(app, L.t("коллекция: ") + name);
-            } finally { tmp.delete(); }
+            } finally { if (tmp != null) tmp.delete(); }
         }
     }
 

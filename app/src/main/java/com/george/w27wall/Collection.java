@@ -2,11 +2,7 @@ package com.george.w27wall;
 
 import android.content.Context;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
 import java.io.InputStream;
-import java.net.HttpURLConnection;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -17,106 +13,73 @@ import java.util.List;
  */
 final class Collection {
 
-    static final String BASE = Updater.BASE + "collection/";
-    private static final String PREF = "ff2_collection_json";
-
     static final class Pair {
-        String id, name, thumb, cover, inner, teaser, phoneTeaser, coverPreview, innerPreview, work, revision;
-        long coverBytes,innerBytes,phoneBytes;
+        String id, name, work, revision;
+        CollectionFiles.Media thumb, cover, inner, phone, phoneThumb;
+        long coverBytes, innerBytes, phoneBytes;
         int order;
-        String phone;                         // склейка «внешний + середина внутреннего» — для обычных телефонов
-        String phoneThumb;                    // превью для обычного телефона: финальный кадр склейки, вертикально
-        String scene = "";                    // не пусто — живая сцена: cover/inner — её кадры-картинки
+        String scene = "";
     }
 
-    static List<Pair> cache;
-    static long cacheAt;
+    private static volatile CollectionManifest current;
+    private static final Object FETCH = new Object();
+    private static long checkedAt = -15000L;
 
-    /** Не из главного потока. */
-    static List<Pair> load(Context c) {
-        // список свежий при каждом открытии коллекции (он весит пару килобайт); память — только от двойного запроса подряд
-        if (cache != null && System.currentTimeMillis() - cacheAt < 15_000L) return cache;
-        String json = null;
-        try {
-            HttpURLConnection con = Catalog.open(BASE + "collection.json?t=" + System.currentTimeMillis());
-            try (InputStream in = con.getInputStream()) { json = Net.readText(in); }
-            finally { con.disconnect(); }
-            Store.prefs(c).edit().putString(PREF, json).apply();
-        } catch (Throwable e) {
-            Store.log(c, L.t("коллекция: ") + e.getMessage());
-            json = Store.prefs(c).getString(PREF, null);
+    private static CollectionManifest snapshot(Context c) {
+        CollectionManifest result = current;
+        if (result != null || c == null) return result;
+        synchronized (Collection.class) {
+            if (current == null) {
+                try { current = CollectionManifest.local(c); }
+                catch (Exception missing) {
+                    try { current = CollectionManifest.baseline(c); }
+                    catch (Exception invalid) { android.util.Log.w("FoldFlow", "Missing collection metadata"); }
+                }
+            }
+            return current;
         }
-        List<Pair> out = parse(json);
-        if (!out.isEmpty()) { cache = out; cacheAt = System.currentTimeMillis(); }
-        return out;
-    }
-
-    /** Названия пар на двух языках: «Чёрная дыра» ↔ «Black Hole» — чтобы сохранённые обои показывались на языке приложения. */
-    static final java.util.Map<String, String> NAMES = new java.util.concurrent.ConcurrentHashMap<>();
-    static final java.util.Map<String, Boolean> EN = new java.util.concurrent.ConcurrentHashMap<>();
-    private static volatile boolean namesTried;
-
-    /** Название пары коллекции на текущем языке; null — такой пары в коллекции нет. */
-    static String localName(Context c, String title) {
-        if (NAMES.isEmpty() && c != null && !namesTried) { namesTried = true; try { cached(c); } catch (Throwable ignored) { } }
-        String other = NAMES.get(title);
-        if (other == null) return null;
-        boolean wantEn = !L.t("Затмение").equals("Затмение");
-        boolean isEn = EN.containsKey(title);
-        return wantEn == isEn ? title : other;
     }
 
     static List<Pair> cached(Context c) {
-        return cache != null ? cache : parse(Store.prefs(c).getString(PREF, null));
+        CollectionManifest list = snapshot(c);
+        return list == null ? java.util.Collections.emptyList() : list.pairs;
     }
 
-    private static List<Pair> parse(String json) {
-        List<Pair> out = new ArrayList<>();
-        if (json == null) json = "{\"items\":[]}";
-        try {
-            JSONObject root = new JSONObject(json);
-            // живые сцены лежат в отдельном списке "live" — старые версии приложения его не видят и не скачают картинки вместо видео
-            JSONArray a = new JSONArray();
-            JSONArray lv = root.optJSONArray("live");
-            if (lv != null) for (int i = 0; i < lv.length(); i++) a.put(lv.get(i));
-            JSONArray its = root.getJSONArray("items");
-            for (int i = 0; i < its.length(); i++) a.put(its.get(i));
-            boolean en = !L.t("Затмение").equals("Затмение");
-            for (int i = 0; i < a.length(); i++) {
-                JSONObject o = a.getJSONObject(i);
-                Pair p = new Pair();
-                p.id = o.getString("id");
-                p.order = i;
-                p.work = o.optString("work",stable(p.id));
-                p.revision = o.optString("revision",p.id);
-                if (o.has("preview")) p.teaser=abs(o.getString("preview"));
-                if(o.has("cover_preview"))p.coverPreview=abs(o.getString("cover_preview"));
-                if(o.has("inner_preview"))p.innerPreview=abs(o.getString("inner_preview"));
-                if (o.has("phone_preview")) p.phoneTeaser=abs(o.getString("phone_preview"));
-                p.coverBytes=o.optLong("cover_bytes"); p.innerBytes=o.optLong("inner_bytes"); p.phoneBytes=o.optLong("phone_bytes");
-                p.name = en ? o.optString("name_en", o.optString("name")) : o.optString("name");
-                String ru = o.optString("name"), enName = o.optString("name_en", ru);
-                if (!ru.isEmpty()) { NAMES.put(ru, enName); NAMES.put(enName, ru); EN.put(enName, Boolean.TRUE); }
-                p.thumb = abs(o.getString("thumb"));
-                p.cover = abs(o.getString("cover"));
-                p.inner = abs(o.getString("inner"));
-                p.phone = o.has("phone") ? abs(o.getString("phone")) : null;
-                p.phoneThumb = o.has("phone_thumb") ? abs(o.getString("phone_thumb")) : null;
-                if ("live".equals(o.optString("kind"))) {
-                    p.scene = o.optString("scene", "");
-                    if (LiveScenes.source(p.scene) == null) continue;   // сцена из новой версии — эта версия её не умеет
+    /** Fetch on a worker. Cached readers never wait for the network. */
+    static List<Pair> load(Context c) {
+        synchronized (FETCH) {
+            CollectionManifest previous = snapshot(c);
+            if (android.os.SystemClock.elapsedRealtime() - checkedAt < 15000L) return cached(c);
+            try {
+                byte[] data = CollectionFiles.fetchList();
+                if (!CollectionManifest.ORIGINAL.equals(CollectionFiles.sha(data))) {
+                    CollectionManifest next = new CollectionManifest(data);
+                    if (next.version > CollectionManifest.BASE_VERSION
+                            && (previous == null || next.version > previous.version)) {
+                        CollectionManifest.persist(c, data);
+                        current = next;
+                    }
                 }
-                out.add(p);
+            } catch (Exception failed) {
+                Store.log(c, L.t("коллекция: ") + failed.getClass().getSimpleName());
+            } finally {
+                checkedAt = android.os.SystemClock.elapsedRealtime();
             }
-        } catch (Throwable ignored) { }
-        pin(out);
-        return out;
+            return cached(c);
+        }
+    }
+
+    static String localName(Context c, String title) {
+        CollectionManifest list = snapshot(c);
+        if (list == null || !list.names.containsKey(title)) return null;
+        boolean wantEn = !L.t("Затмение").equals("Затмение");
+        return wantEn == list.english.contains(title) ? title : list.names.get(title);
     }
 
     /** Лучшие пары — всегда первыми, в этом порядке (по началу id, чтобы новые версии тех же обоев тоже вставали вперёд). */
     private static final String[] TOP = {"morphogenesis_", "metal_", "flower_", "orbits_"};
 
-    private static void pin(List<Pair> list) {
+    static void pin(List<Pair> list) {
         List<Pair> top = new ArrayList<>();
         for (String pre : TOP)
             for (Pair p : list)
@@ -148,8 +111,6 @@ final class Collection {
         return false;
     }
 
-    private static String abs(String u) { return u.startsWith("http") ? u : BASE + u; }
-
     /** Скачать пару и собрать обои (ещё не сохранённые — сохранятся, если применить или нажать «Сохранить»). Не из главного потока. */
     static Lib.Item download(Context c, Pair p, String previous, Updater.Progress prog) throws Exception {
         Lib.Item it = Lib.prepareNew(c, "Fold Flow 2 · " + p.name);
@@ -162,9 +123,9 @@ final class Collection {
         it.ready=true;
         it.previous=previous;
         it.kept=false;
-        java.io.File dir=new java.io.File(c.getCacheDir(),"transfers");
-        dir.mkdirs();
-        java.io.File a=new java.io.File(dir,it.id+"_a."+ext), b=new java.io.File(dir,it.id+"_b."+ext);
+        // Transfer parts share the private staging lifetime, including cold-start cleanup.
+        java.io.File dir = it.staging;
+        java.io.File a = new java.io.File(dir, "cover.part"), b = new java.io.File(dir, "inner.part");
         long total=p.coverBytes+p.innerBytes;
         int split=phone?95:total>0&&p.coverBytes>0&&p.innerBytes>0?(int)(94*p.coverBytes/total):40;
         boolean complete=false;
@@ -172,14 +133,15 @@ final class Collection {
             long estimate = phone ? p.phoneBytes : total;
             if (estimate > 0 && estimate < Long.MAX_VALUE / 3)
                 ImportFiles.checkSpace(dir, 2 * estimate);
-            Catalog.download(phone?p.phone:p.cover,a,prog==null?null:x->prog.on(x*split/100));
-            if (!phone) Catalog.download(p.inner,b,prog==null?null:x->prog.on(split+x*(94-split)/100));
+            (phone ? p.phone : p.cover).download(a,prog==null?null:x->prog.on(x*split/100));
+            if (!phone) p.inner.download(b,prog==null?null:x->prog.on(split+x*(94-split)/100));
             try (InputStream in=new java.io.FileInputStream(a)) { it.cover=Lib.importStream(c,it,in,!live,ext); }
             if(prog!=null)prog.on(97);
             // Aliases share one physical file. A wide display may use the inner slot in phone mode.
             if(phone) it.inner=it.cover.copy();
             else try (InputStream in=new java.io.FileInputStream(b)) { it.inner=Lib.importStream(c,it,in,!live,ext); }
             it.base=phone?it.cover:it.inner;
+            if (!a.delete() || (!phone && !b.delete())) throw new java.io.IOException("Temporary transfer");
             MediaImport.savePrepared(c, it);
             complete=true;
             if(prog!=null)prog.on(100);

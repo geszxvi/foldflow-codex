@@ -516,8 +516,9 @@ abstract class LibraryPart extends DiscoverPart {
     View collectionCell(Collection.Pair p, int tileH, boolean compact) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
-        String th = !Store.foldable(this) && p.phoneThumb != null ? p.phoneThumb : p.thumb;
-        FrameLayout t = webTile(th, null, tileH, () -> openCollection(p));
+        CollectionFiles.Media th = !Store.foldable(this) && p.phoneThumb != null ? p.phoneThumb : p.thumb;
+        FrameLayout t = webTile(null, null, tileH, () -> openCollection(p));
+        Thumbs.collection(this, th, (android.widget.ImageView)t.getChildAt(0), Math.max(1, sectionInnerW() / 2));
         t.setContentDescription(p.name);
         t.setTag("work:"+p.id);
         boolean phone=Collection.portrait(this,p);

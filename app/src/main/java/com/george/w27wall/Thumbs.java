@@ -49,6 +49,19 @@ final class Thumbs {
         });
     }
 
+    // Collection thumbnails never use the generic URL-only cache without verification.
+    static void collection(Activity a, CollectionFiles.Media media, ImageView into, int targetW) {
+        String key = "ff:" + media.hash + ":" + targetW;
+        if (!key.equals(into.getTag())) into.setImageDrawable(null);
+        local(into, key, () -> {
+            File dir = new File(a.getCacheDir(), "thumbs");
+            if (!dir.mkdirs() && !dir.isDirectory()) return null;
+            File file = media.thumbnail(a, dir);
+            file.setLastModified(System.currentTimeMillis());
+            return decodeFit(file, Math.max(1, targetW));
+        });
+    }
+
     /** Отпустить картинку у ячейки, ушедшей далеко за экран. */
     static void release(ImageView iv) {
         iv.setImageDrawable(null);

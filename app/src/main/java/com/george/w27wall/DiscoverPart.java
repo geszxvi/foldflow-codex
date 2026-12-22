@@ -338,7 +338,7 @@ abstract class DiscoverPart extends ScreensPart {
                 name.setVisibility(View.GONE);badge.setVisibility(View.VISIBLE);
                 badge.setText(p.name);badge.setSingleLine(true);badge.setMaxWidth(pw-dp(24));
                 badge.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                Thumbs.load(this,solo&&p.phoneThumb!=null?p.phoneThumb:p.thumb,img,pw);
+                Thumbs.collection(this,solo&&p.phoneThumb!=null?p.phoneThumb:p.thumb,img,pw);
                 if(!solo)img.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
                 DownloadRing.add(pv,p);
                 pv.setContentDescription(p.name);pv.setOnClickListener(v->host.openCollection(p));
