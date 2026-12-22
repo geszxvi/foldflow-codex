@@ -28,11 +28,20 @@ final class Backup {
     }
 
     static void export(Context c, OutputStream os, char[] pass) throws Exception {
+        // Pin only the previews used by this archive. Don't block cache I/O on the provider.
+        Set<String> saved = new HashSet<>(), pinned = new HashSet<>();
         try (ZipOutputStream z = new ZipOutputStream(os)) {
             File root = Lib.root(c);
             byte[] buf = new byte[1 << 16];
-            Set<String> saved=new HashSet<>();
-            for(Lib.Item it:Lib.all(c))if(it.kept||it.ready)saved.add(it.id);
+            synchronized (Lib.class) {
+                for (Lib.Item it : Lib.storageSnapshot(c)) if (it.kept || it.ready) {
+                    saved.add(it.id);
+                    if (Lib.disposablePreview(it)) {
+                        Lib.holdPreview(it.id);
+                        pinned.add(it.id);
+                    }
+                }
+            }
             File[] dirs = root.listFiles();
             if (dirs != null) for (File d : dirs) {
                 if (d.isDirectory()) {
@@ -71,6 +80,9 @@ final class Backup {
                 z.write(crypt(true,pass,Ai.uid(c).getBytes("UTF-8")));
                 z.closeEntry();
             }
+        } finally {
+            for (String id : pinned) Lib.releasePreview(id);
+            if (!pinned.isEmpty()) WallpaperStorage.schedule(c);
         }
     }
 

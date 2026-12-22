@@ -25,8 +25,8 @@ public class W27App extends Application {
         Bg.run(() -> {
             Lib.recover(this);
             MediaImport.cleanPreviousRuns(this);
+            WallpaperStorage.schedule(this);
         });
-        Bg.run(() -> Net.trimCache(this));      // потолок кэша — 300 МБ
         Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
             try {

@@ -332,6 +332,68 @@ final class Lib {
         return false;
     }
 
+    // Never infer that a directory is disposable from its age or name alone.
+    static boolean disposablePreview(Item it) {
+        return it.ready && !it.kept && !it.fav && "collection".equals(it.tag)
+                && it.folder.isEmpty() && it.staging == null;
+    }
+
+    private static final java.util.Map<String, Integer> readers = new java.util.HashMap<>();
+    private static final java.util.Map<String, Object> opening = new java.util.HashMap<>();
+
+    static synchronized void holdPreview(String id) {
+        readers.put(id, readers.getOrDefault(id, 0) + 1);
+    }
+
+    static synchronized void releasePreview(String id) {
+        int count = readers.getOrDefault(id, 0);
+        if (count <= 1) readers.remove(id);
+        else readers.put(id, count - 1);
+    }
+
+    // Bridge startActivity -> onCreate. A failed launch must not pin a preview forever.
+    static synchronized boolean openingPreview(Context c, String id) {
+        if (get(c, id) == null) return false;
+        Object ticket = new Object();
+        opening.put(id, ticket);
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            synchronized (Lib.class) { opening.remove(id, ticket); }
+        }, 15000);
+        return true;
+    }
+
+    static synchronized Item openForReview(Context c, String id) {
+        Item it = get(c, id);
+        opening.remove(id);
+        if (it != null && disposablePreview(it)) holdPreview(id);
+        return it;
+    }
+
+    static synchronized List<Item> storageSnapshot(Context c) throws Exception {
+        List<Item> items = snapshot(c);
+        items.removeIf(it -> pending.contains(it.id));
+        return items;
+    }
+
+    static synchronized boolean reclaimable(Context c, List<Item> items, Item it) {
+        return disposablePreview(it) && !active(c, it.id) && !pending.contains(it.id)
+                && !opening.containsKey(it.id) && !readers.containsKey(it.id) && !replacing(items, it.id);
+    }
+
+    // Re-read the current index under the same lock as acceptance, undo and assignment.
+    static synchronized boolean trimPreviews(Context c, java.util.Map<String, Long> selected) throws Exception {
+        List<Item> items = snapshot(c), gone = new ArrayList<>();
+        for (Item it : items) {
+            Long stamp = selected.get(it.id);
+            if (stamp == null || !reclaimable(c, items, it)) continue;
+            File folder = dir(c, it);
+            if (java.nio.file.Files.isSymbolicLink(folder.toPath()) || folder.lastModified() != stamp) continue;
+            gone.add(it);
+        }
+        if (!retire(c, items, gone)) throw new java.io.IOException("Preview index");
+        return !gone.isEmpty();
+    }
+
     private static boolean replacing(List<Item> items, String id) {
         for (Item it : items)
             if (!it.ready && !it.previous.isEmpty() && (it.id.equals(id) || it.previous.equals(id))) return true;

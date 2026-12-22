@@ -73,8 +73,10 @@ final class CollectionFiles {
             }
         }
 
+        File thumbnailPath(File dir) { return new File(dir, "ff-" + hash + ".jpg"); }
+
         File thumbnail(android.content.Context context, File dir) throws Exception {
-            File cached = new File(dir, "ff-" + hash + ".jpg");
+            File cached = thumbnailPath(dir);
             if (matches(cached)) return cached;
             // Keep a previously cached offline thumbnail only if the actual bytes match.
             File legacy = new File(dir, Integer.toHexString((BASE + name).hashCode()) + ".jpg");

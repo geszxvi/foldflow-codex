@@ -7,6 +7,13 @@ import android.view.WindowManager;
 
 /** Host the same preview used by Screens, with a specific item or online video. */
 public class PreviewActivity extends Activity {
+    private final WallpaperStorage.Review review = new WallpaperStorage.Review();
+
+    @Override protected void onDestroy() {
+        review.close();
+        super.onDestroy();
+    }
+
     private ScreenPreview preview;
     private String screen,coverUrl,innerUrl;
     private Lib.Item item;
@@ -18,7 +25,7 @@ public class PreviewActivity extends Activity {
         Glass.edgeToEdge(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         Intent data=getIntent();
-        item=Lib.get(this,data.getStringExtra("item"));
+        item=review.open(this,data.getStringExtra("item"));
         Lib.restoreDraft(data.getExtras(),item);
         coverUrl=data.getStringExtra("cover_url");
         innerUrl=data.getStringExtra("inner_url");

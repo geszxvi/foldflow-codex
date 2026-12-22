@@ -16,6 +16,13 @@ import android.widget.Toast;
  * Extras: "item" — id обоев из «Мои обои», "screens" — экраны по порядку.
  */
 public class CropActivity extends Activity {
+    private final WallpaperStorage.Review review = new WallpaperStorage.Review();
+
+    @Override protected void onDestroy() {
+        review.close();
+        super.onDestroy();
+    }
+
 
     private CropView crop;
     private TextView title, save, step;
@@ -27,7 +34,7 @@ public class CropActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Glass.edgeToEdge(this);
-        item = Lib.get(this, getIntent().getStringExtra("item"));
+        item = review.open(this, getIntent().getStringExtra("item"));
         Lib.restoreDraft(getIntent().getExtras(),item);
         screens = getIntent().getStringArrayExtra("screens");
         if (item == null || screens == null || screens.length == 0) { finish(); return; }

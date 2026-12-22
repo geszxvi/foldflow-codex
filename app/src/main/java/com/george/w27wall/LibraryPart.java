@@ -570,9 +570,22 @@ abstract class LibraryPart extends DiscoverPart {
     }
     void refreshCards(){statusSnapshot=null;for(Runnable update:new java.util.ArrayList<>(cardInfo.values()))update.run();}
     private static Transfer latest;
+    static void refreshAfterTrim() {
+        LibraryPart host = foreground.get();
+        if (host != null && !host.isFinishing() && !host.isDestroyed()) {
+            host.refreshCards();
+            if (host.visibleStorage != null) host.visibleStorage.update(false);
+        }
+    }
+
     static void forgetTransfer(){latest=null;}
     private void reviewItem(Lib.Item item){
         forgetTransfer();
+        if (item.ready && !Lib.openingPreview(this, item.id)) {
+            refreshCards();
+            Toast.makeText(this, L.t("Нажмите ещё раз для загрузки"), Toast.LENGTH_SHORT).show();
+            return;
+        }
         Intent x=new Intent(this,ApplyActivity.class);
         x.putExtra("item",item.id).putExtra("fresh",item.ready);
         startActivityForResult(x,REQ_APPLY_ITEM);
@@ -702,6 +715,7 @@ abstract class LibraryPart extends DiscoverPart {
     @Override protected void onPostResume() {
         super.onPostResume();
         foreground = new java.lang.ref.WeakReference<>(this);
+        WallpaperStorage.onResume(this);
         refreshCards();
     }
 
@@ -738,17 +752,22 @@ abstract class LibraryPart extends DiscoverPart {
                 boolean storage = noSpace;
                 Lib.Item item = loaded;
                 transferUi.post(() -> {
-                    done = true;
-                    DownloadRing.update(pair.id,-1);
-                    LibraryPart host = foreground.get();
-                    transfers.remove(pair.id);
-                    if (item==null) failedDownloads.add(pair.id);
-                    if (host!=null)host.refreshCards();
-                    if(latest!=this)return;
-                    latest=null;
-                    if(host==null||host.isFinishing()||host.isDestroyed())return;
-                    if(item!=null)host.reviewItem(item);
-                    else Toast.makeText(host,storage ? L.t("Недостаточно свободного места") : L.t("Не удалось загрузить. Нажмите ещё раз."),Toast.LENGTH_LONG).show();
+                    try {
+                        done = true;
+                        DownloadRing.update(pair.id,-1);
+                        LibraryPart host = foreground.get();
+                        transfers.remove(pair.id);
+                        if (item==null) failedDownloads.add(pair.id);
+                        if (host!=null)host.refreshCards();
+                        if(latest!=this)return;
+                        latest=null;
+                        if(host==null||host.isFinishing()||host.isDestroyed())return;
+                        if(item!=null)host.reviewItem(item);
+                        else Toast.makeText(host,storage ? L.t("Недостаточно свободного места") : L.t("Не удалось загрузить. Нажмите ещё раз."),Toast.LENGTH_LONG).show();
+                    } finally {
+                        if (item != null) Lib.releasePreview(item.id);
+                        WallpaperStorage.schedule(app);
+                    }
                 });
             });
         }
@@ -1171,42 +1190,103 @@ abstract class LibraryPart extends DiscoverPart {
 
     // ---------- место на телефоне ----------
 
-    View storageLine() {
-        LinearLayout r = new LinearLayout(this);
-        r.setGravity(Gravity.CENTER_VERTICAL);
-        TextView t = Glass.text(this, L.t("Считаем место…"), 12, Glass.TEXT_3, false);
-        t.setPadding(dp(4), 0, 0, 0);
-        r.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView clean = Filters.chip(this, L.t("Очистить кэш"));
-        r.addView(clean);
-        java.io.File previews=new java.io.File(getCacheDir(),"thumbs");
-        Runnable count=()->Bg.run(()->{
-            long used=dirSize(Lib.root(this)),safe=dirSize(previews);
-            runOnUiThread(()->{
-                t.setText(L.t("Обои занимают ")+mb(used));
-                clean.setText(L.t("Очистить кэш")+" · "+mb(safe));
-                clean.setEnabled(safe>0);
-            });
-        });
-        count.run();
-        clean.setOnClickListener(v->{
-            clean.setEnabled(false);
-            Bg.run(()->{
-                java.io.File[] files=previews.listFiles();
-                if(files!=null)for(java.io.File f:files)if(f.isFile()&&!f.getName().endsWith(".tmp"))f.delete();
-                count.run();
-            });
-        });
-        return r;
-    }
+    private StoragePanel visibleStorage;
 
-    static long dirSize(java.io.File f) {
-        if (f == null || !f.exists()) return 0;
-        if (f.isFile()) return f.length();
-        long n = 0;
-        java.io.File[] fs = f.listFiles();
-        if (fs != null) for (java.io.File x : fs) n += dirSize(x);
-        return n;
+    View storageLine() { return new StoragePanel(); }
+
+    private final class StoragePanel extends LinearLayout {
+        final TextView installed, saved, previews, thumbs, temporary, auxiliary, available, note, clean;
+        boolean working;
+
+        StoragePanel() {
+            super(LibraryPart.this);
+            setOrientation(VERTICAL);
+            installed = row(L.t("Установленные обои"), false);
+            saved = row(L.t("Другие сохранённые обои"), false);
+            previews = row(L.t("Предпросмотры"), false);
+            thumbs = row(L.t("Миниатюры"), false);
+            temporary = row(L.t("Временные файлы"), false);
+            auxiliary = row(L.t("Вспомогательные видео"), false);
+            available = row(L.t("Можно освободить"), true);
+            note = Glass.text(getContext(), L.t("Считаем место…"), 12, Glass.TEXT_3, false);
+            addView(note, lp(8));
+            clean = Glass.pill(getContext(), L.t("Освободить место"), false);
+            clean.setEnabled(false);
+            clean.setOnClickListener(v -> update(true));
+            addView(clean, lp(12));
+        }
+
+        private TextView row(String label, boolean total) {
+            LinearLayout line = new LinearLayout(getContext());
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            int color = total ? Glass.WHITE : Glass.TEXT_2;
+            line.addView(Glass.text(getContext(), label, total ? 15 : 13, color, false),
+                    new LinearLayout.LayoutParams(0, -2, 1));
+            TextView value = Glass.text(getContext(), "—", total ? 15 : 13, color, false);
+            value.setPadding(dp(8), 0, 0, 0);
+            line.addView(value);
+            addView(line, lp(total ? 16 : 6));
+            return value;
+        }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            visibleStorage = this;
+            update(false);
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            if (visibleStorage == this) visibleStorage = null;
+            super.onDetachedFromWindow();
+        }
+
+        private String size(long bytes) {
+            if (bytes == 0) return "0" + L.t(" МБ");
+            if (bytes < 1048576L) return Math.max(1L, bytes / 1024) + L.t(" КБ");
+            return String.format(java.util.Locale.getDefault(), "%.1f", bytes / 1048576.0) + L.t(" МБ");
+        }
+
+        void update(boolean clear) {
+            if (working) return;
+            working = true;
+            clean.setEnabled(false);
+            clean.setAlpha(0.5f);
+            if (clear) note.setText(L.t("Освобождаем место…"));
+            Bg.run(() -> {
+                try {
+                    WallpaperStorage.Usage usage = WallpaperStorage.inspect(getApplicationContext(), clear);
+                    runOnUiThread(() -> showUsage(usage, clear));
+                } catch (Exception failed) {
+                    runOnUiThread(() -> showUsage(null, clear));
+                }
+            });
+        }
+
+        void showUsage(WallpaperStorage.Usage usage, boolean clear) {
+            working = false;
+            if (clear && !isDestroyed() && !isFinishing()) refreshCards();
+            if (visibleStorage != this || isFinishing() || isDestroyed()) return;
+            if (usage == null) {
+                note.setText(L.t("Не удалось проверить хранилище"));
+                clean.setText(L.t("Повторить"));
+                clean.setOnClickListener(v -> update(false));
+            } else {
+                installed.setText(size(usage.installed));
+                saved.setText(size(usage.saved));
+                previews.setText(size(usage.previews));
+                thumbs.setText(size(usage.thumbs));
+                temporary.setText(size(usage.temporary));
+                auxiliary.setText(size(usage.auxiliary));
+                available.setText(size(usage.available));
+                note.setText(L.t("Установленные и сохранённые обои останутся."));
+                clean.setText(L.t("Освободить место"));
+                clean.setOnClickListener(v -> update(true));
+                if (clear) Toast.makeText(getContext(), L.t("Освобождено ") + size(usage.freed)
+                        + (usage.incomplete ? L.t(". Часть файлов осталась.") : ""), Toast.LENGTH_SHORT).show();
+            }
+            clean.setEnabled(usage == null || usage.available > 0);
+            clean.setAlpha(clean.isEnabled() ? 1f : 0.5f);
+        }
     }
 
     static void deleteTree(java.io.File f) {

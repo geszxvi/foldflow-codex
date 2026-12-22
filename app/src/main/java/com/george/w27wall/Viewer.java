@@ -158,16 +158,15 @@ final class Viewer {
             dir.mkdirs();
             File f = new File(dir, Integer.toHexString(h.full.hashCode()) + ".img");
             Bitmap b = null;
+            WallpaperStorage.begin(f);
             try {
-                if (!f.exists() || f.length() == 0) {
-                    File tmp = new File(dir, f.getName() + ".part");
-                    Catalog.download(h.full, tmp, p -> a.runOnUiThread(() -> progress.setText(L.t("Загружаем… ") + p + "%")));
-                    tmp.renameTo(f);
-                }
+                if (f.length() == 0) WallpaperStorage.download(a, h.full, f,
+                        p -> a.runOnUiThread(() -> progress.setText(L.t("Загружаем… ") + p + "%")));
                 int max = Math.max(a.getResources().getDisplayMetrics().widthPixels,
                         a.getResources().getDisplayMetrics().heightPixels);
                 b = Thumbs.decodeFit(f, Math.min(2560, max));
             } catch (Throwable e) { Store.log(a, L.t("предпросмотр: ") + e.getMessage()); }
+            finally { WallpaperStorage.end(a, f, false); }
             Bitmap fb = b;
             a.runOnUiThread(() -> {
                 if (!alive[0]) return;

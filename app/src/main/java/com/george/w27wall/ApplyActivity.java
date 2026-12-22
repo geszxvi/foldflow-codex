@@ -33,11 +33,18 @@ public class ApplyActivity extends Activity {
     private String target = "both";
     private final boolean[] derived = {true, true};    // экран показывает исходную картинку (или её «целиком»)
 
+    private final WallpaperStorage.Review review = new WallpaperStorage.Review();
+
+    @Override protected void onDestroy() {
+        review.close();
+        super.onDestroy();
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Glass.edgeToEdge(this);
-        item = Lib.get(this, getIntent().getStringExtra("item"));
+        item = review.open(this, getIntent().getStringExtra("item"));
         if (item == null) { finish(); return; }
         fresh = getIntent().getBooleanExtra("fresh", false);
         boolean changed = item.base == null;
@@ -579,8 +586,9 @@ public class ApplyActivity extends Activity {
         Glass.showSheet(this, d, box);
         Bg.run(() -> {
             String err = null;
-            java.io.File out = new java.io.File(getCacheDir(), "living_" + System.currentTimeMillis() + ".mp4");
+            java.io.File out = null;
             try {
+                out = MediaImport.files(this).create(false);
                 // исходник — та же обрезка, что сейчас (заполнение или «целиком»)
                 Lib.Slot from = item.slot(screen);
                 if (from == null || from.video()) from = item.base.copy();
@@ -594,7 +602,7 @@ public class ApplyActivity extends Activity {
                 try (java.io.InputStream in = new java.io.FileInputStream(out)) { v = Lib.importStream(this, item, in, true, "mp4"); }
                 item.setSlot(screen, v);
             } catch (Throwable e) { err = e.getClass().getSimpleName() + ": " + e.getMessage(); Store.log(this, L.t("оживить: ") + err); }
-            out.delete();
+            finally { if (out != null) out.delete(); }
             String fe = err;
             runOnUiThread(() -> {
                 if (isDestroyed()) return;

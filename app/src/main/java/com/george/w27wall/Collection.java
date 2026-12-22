@@ -142,7 +142,10 @@ final class Collection {
             else try (InputStream in=new java.io.FileInputStream(b)) { it.inner=Lib.importStream(c,it,in,!live,ext); }
             it.base=phone?it.cover:it.inner;
             if (!a.delete() || (!phone && !b.delete())) throw new java.io.IOException("Temporary transfer");
-            MediaImport.savePrepared(c, it);
+            synchronized (Lib.class) {
+                MediaImport.savePrepared(c, it);
+                Lib.holdPreview(it.id); // Transfer releases after the main-thread handoff.
+            }
             complete=true;
             if(prog!=null)prog.on(100);
             return it;

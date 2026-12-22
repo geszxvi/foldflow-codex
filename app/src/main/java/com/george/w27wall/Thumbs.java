@@ -35,13 +35,12 @@ final class Thumbs {
                 File dir = new File(a.getCacheDir(), "thumbs");
                 dir.mkdirs();
                 File f = new File(dir, Integer.toHexString(url.hashCode()) + ".jpg");
-                if (f.exists()) f.setLastModified(System.currentTimeMillis());   // свежие не удаляются при чистке
-                if (!f.exists() || f.length() == 0) {
-                    File tmp = new File(dir, f.getName() + ".part");
-                    Catalog.download(url, tmp, null);
-                    tmp.renameTo(f);
-                }
-                Bitmap b = decode(f, targetW);
+                Bitmap b;
+                WallpaperStorage.begin(f);
+                try {
+                    if (f.length() == 0) WallpaperStorage.download(a, url, f, null);
+                    b = decode(f, targetW);
+                } finally { WallpaperStorage.end(a, f, true); }
                 if (b == null) return;
                 MEM.put(url, b);
                 a.runOnUiThread(() -> { if (url.equals(into.getTag())) into.setImageBitmap(b); });
@@ -56,9 +55,10 @@ final class Thumbs {
         local(into, key, () -> {
             File dir = new File(a.getCacheDir(), "thumbs");
             if (!dir.mkdirs() && !dir.isDirectory()) return null;
-            File file = media.thumbnail(a, dir);
-            file.setLastModified(System.currentTimeMillis());
-            return decodeFit(file, Math.max(1, targetW));
+            File file = media.thumbnailPath(dir);
+            WallpaperStorage.begin(file);
+            try { return decodeFit(media.thumbnail(a, dir), Math.max(1, targetW)); }
+            finally { WallpaperStorage.end(a, file, true); }
         });
     }
 
