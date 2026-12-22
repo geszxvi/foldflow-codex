@@ -74,6 +74,7 @@ public class SettingsActivity extends SettingsPart {
             sortByName=savedInstanceState.getBoolean("catalogSort");
             libQuery=savedInstanceState.getString("libQuery","");effectFocus=savedInstanceState.getString("effectFocus");
             addFor = savedInstanceState.getString("addFor");
+            pendingImportId = savedInstanceState.getString("pendingImportId");
             applyAfterCrop = savedInstanceState.getString("applyAfterCrop");
             autoCompanion = savedInstanceState.getString("autoCompanion");
         }
@@ -86,80 +87,27 @@ public class SettingsActivity extends SettingsPart {
         handleShare(intent);
     }
 
-    static final String ACTION_IMPORT_FILE = "com.george.w27wall.IMPORT_FILE";
-
-    /** «Поделиться → Fold Flow 2» из галереи, браузера, Telegram и т. д. и файлы из онлайн-каталога. */
-
-    /** Файл из каталога: в «Мои обои» (обычный путь с обрезкой) или сразу в окно «Применить». */
     static final int REQ_PICK_AI = 42;
     java.util.function.Consumer<Uri> pickImageDone;
 
-    /** Обои уже есть: «Применить» — открыть их окно применения, иначе просто сказать, где они. */
-    void openExisting(Lib.Item it, boolean applyNow) {
-        if (applyNow) {
-            Intent x = new Intent(this, ApplyActivity.class);
-            x.putExtra("item", it.id);
-            startActivityForResult(x, REQ_APPLY_ITEM);
-        } else {
-            android.widget.Toast.makeText(this, L.t("Эти обои уже есть в «Моих обоях»"), android.widget.Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    void importFile(String path, boolean video, boolean applyNow, String name, String tag) {
-        if (!applyNow) {
-            tab = "library";
-            sub = null;
-            if (dock != null && dock.getActive() != tabIndex(tab)) switchTab(tab); else build();
-        }
-        Dialog wait = Glass.sheet(this, L.t("Добавляем обои…"), null, new String[]{}, null);
-        Bg.run(() -> {
-            java.io.File f = new java.io.File(path);
-            // те же обои уже есть в «Моих обоях» — не создаём копию, открываем их
-            String key = Lib.fileKey(f);
-            Lib.Item same = Lib.byOrigin(this, key);
-            if (same != null) {
-                f.delete();
-                runOnUiThread(() -> { wait.dismiss(); openExisting(same, applyNow); });
-                return;
-            }
-            Lib.Item it = Lib.newItem(name != null ? name : L.t("Мои обои ") + (Lib.all(this).size() + 1));
-            if (tag != null) it.tag = tag;
-            it.origin = key;
-            Lib.Slot base = null;
-            try (java.io.InputStream in = new java.io.FileInputStream(f)) {
-                base = Lib.importStream(this, it, in, video, video ? "mp4" : "jpg");
-            } catch (Throwable e) { Store.log(this, L.t("импорт из каталога: ") + e.getMessage()); }
-            f.delete();
-            Lib.Slot fb = base;
-            runOnUiThread(() -> {
-                wait.dismiss();
-                if (!applyNow || fb == null) { afterImport(it, fb); return; }
-                it.base = fb;
-                Lib.put(this, it);
-                Intent x = new Intent(this, ApplyActivity.class);
-                x.putExtra("item", it.id);
-                x.putExtra("fresh", true);
-                startActivityForResult(x, REQ_APPLY_ITEM);
-            });
-        });
-    }
-
-    void handleShare(Intent intent) {
-        if (intent != null && ACTION_IMPORT_FILE.equals(intent.getAction())) {
-            String path = intent.getStringExtra("path");
-            boolean video = intent.getBooleanExtra("video", false);
-            intent.setAction(Intent.ACTION_MAIN);
-            if (path == null) return;
-            getWindow().getDecorView().post(() -> importFile(path, video, false, null, null));
+    // Both cold starts and singleTask re-entry accept only a user-shared content URI.
+    private void handleShare(Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return;
+        if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        Uri uri = MediaImport.shared(this, intent);
+        setIntent(new Intent(Intent.ACTION_MAIN));
+        if (uri == null) {
+            android.widget.Toast.makeText(this, MediaImport.message(new SecurityException()),
+                    android.widget.Toast.LENGTH_LONG).show();
             return;
         }
-        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return;
-        Uri u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-        intent.setAction(Intent.ACTION_MAIN);          // не обрабатывать повторно при повороте
-        if (u == null) return;
-        tab = "library";
-        sub = null;
-        getWindow().getDecorView().post(() -> { build(); importAndCrop(u); });
+        getWindow().getDecorView().post(() -> {
+            if (isFinishing() || isDestroyed() || importBusy()) return;
+            tab = "library";
+            sub = null;
+            build();
+            importAndCrop(uri, null);
+        });
     }
 
     @Override
@@ -172,6 +120,7 @@ public class SettingsActivity extends SettingsPart {
         rememberGrid();out.putString("allQuery",allQuery);out.putString("allAnchor",allAnchor);out.putBoolean("catalogSort",sortByName);
         out.putString("sub", sub);
         out.putString("addFor", addFor);
+        out.putString("pendingImportId", pendingImportId);
         out.putString("applyAfterCrop", applyAfterCrop);
         out.putString("autoCompanion", autoCompanion);
     }
@@ -390,6 +339,7 @@ public class SettingsActivity extends SettingsPart {
     @Override
     protected void onDestroy() {
         releasePreview();
+        if (isFinishing()) MediaImport.drop(pendingImportId);
         super.onDestroy();
     }
 
@@ -509,8 +459,8 @@ public class SettingsActivity extends SettingsPart {
         if ("catalog".equals(which)) {
             if("catalog_all".equals(sub))return collectionPage();
             if (catalogPane == null) catalogPane = new CatalogPane(this, new CatalogPane.Host() {
-                @Override public void importFile(String path, boolean video, boolean apply, String name, String tag) {
-                    SettingsActivity.this.importFile(path, video, apply, name, tag);
+                @Override public void importFile(String token, boolean apply, String name, String tag) {
+                    SettingsActivity.this.importFile(token, apply, name, tag);
                 }
                 @Override public void openItem(String id, boolean apply) {
                     Lib.Item it = Lib.get(SettingsActivity.this, id);
@@ -667,8 +617,8 @@ public class SettingsActivity extends SettingsPart {
 
         // «В интернете»: человек сам выбрал картинку на сайте — дальше как с любой своей картинкой
         if (req == WebActivity.REQ) {
-            if (res == RESULT_OK && data != null && data.getStringExtra("path") != null)
-                importFile(data.getStringExtra("path"), false, data.getBooleanExtra("apply", false),
+            if (res == RESULT_OK && data != null && data.getStringExtra("importToken") != null)
+                importFile(data.getStringExtra("importToken"), data.getBooleanExtra("apply", false),
                         data.getStringExtra("name"), "web");
             return;
         }
@@ -748,7 +698,8 @@ public class SettingsActivity extends SettingsPart {
                 refreshLibrary();
                 Bg.run(() -> { if (Lib.dedupe(getApplicationContext()) > 0) runOnUiThread(this::refreshLibrary); });
             } else if (fresh && !it.ready) {
-                Lib.delete(this, id);                  // передумали — не засоряем «Мои обои»
+                if (it.staging != null) MediaImport.drop(id);
+                else Lib.delete(this, id);
             } else refreshLibrary();
             return;
         }
@@ -765,25 +716,35 @@ public class SettingsActivity extends SettingsPart {
             if (it == null) return;
             if (res != RESULT_OK) {
                 applyAfterCrop = null;
-                if (it.cover == null && it.inner == null) Lib.delete(this, id);   // новые обои без обрезки
+                if (it.staging != null) MediaImport.drop(id);
+                else if (it.cover == null && it.inner == null) Lib.delete(this, id);   // новые обои без обрезки
                 return;
             }
             if (id.equals(pendingImportId)) pendingImportId = null;   // обрезали — теперь это настоящие обои
             if (id.equals(autoCompanion)) {
                 autoCompanion = null;
-                String other = it.cover != null ? Store.INNER : Store.COVER;
+                String[] cropped = data.getStringArrayExtra("screens");
+                String other = cropped != null && cropped.length == 1 && Store.INNER.equals(cropped[0])
+                        ? Store.COVER : Store.INNER;
                 Dialog wait = Glass.sheet(this, L.t("Делаем пару…"), L.t("Готовим версию для второго экрана"), new String[]{}, null);
                 Bg.run(() -> {
+                    boolean saved = false;
                     try {
                         Lib.Slot made = Lib.companion(this, it, it.base, other);
                         it.setSlot(other, made);
-                        Lib.put(this, it);
+                        saved = Lib.put(this, it);
                     } catch (Throwable e) {
                         Store.log(this, L.t("авто-пара не получилась: ") + e.getClass().getSimpleName());
                     }
+                    boolean ready = saved;
                     runOnUiThread(() -> {
+                        if (isDestroyed() || isFinishing()) return;
                         wait.dismiss();
                         build();
+                        if (!ready) {
+                            Toast.makeText(this, L.t("Обои сохранены, но вторую версию создать не удалось."), Toast.LENGTH_LONG).show();
+                            return;
+                        }
                         Glass.sheet(this, L.t("Пара готова"), L.t("Поставить её на оба экрана сейчас?"), new String[]{L.t("Поставить"), L.t("Позже")}, k -> {
                             if (k == 0 && it.pair()) apply(it, Store.COVER, Store.INNER);
                         });
@@ -815,7 +776,11 @@ public class SettingsActivity extends SettingsPart {
         if (req == REQ_ADD) {
             if (res == RESULT_OK && data != null && data.getData() != null) {
                 if (addFor == null) { tab = "library"; previewFromGallery(data.getData(), null); }   // сразу предпросмотр
-                else importAndCrop(data.getData());
+                else {
+                    String target = addFor;
+                    addFor = null;
+                    importAndCrop(data.getData(), target);
+                }
             } else {
                 addFor = null;
             }

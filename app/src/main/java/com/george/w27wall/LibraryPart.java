@@ -1405,43 +1405,23 @@ abstract class LibraryPart extends DiscoverPart {
      * Кадры подбираются сами; «Применить» ставит и сохраняет, «Назад» — ничего не сохраняет.
      */
     void previewFromGallery(Uri first, Uri second) {
-        String org = "u:" + first + (second != null ? "|" + second : "");
-        Lib.Item same = Lib.byOrigin(this, org);
-        if (same != null) {                              // это фото уже в «Моих обоях»
-            Intent x = new Intent(this, ApplyActivity.class);
-            x.putExtra("item", same.id);
-            startActivityForResult(x, REQ_APPLY_ITEM);
+        if (!MediaImport.content(first) || (second != null && !MediaImport.content(second))) {
+            Toast.makeText(this, L.t("Не удалось открыть файл"), Toast.LENGTH_LONG).show();
             return;
         }
+        String org = "u:" + first + (second != null ? "|" + second : "");
+        Lib.Item same = Lib.byOrigin(this, org);
+        if (same != null) { openExisting(same, true); return; }
+        MediaImport job = galleryImport();
+        job.item.origin = org;
         Dialog wait = Glass.sheet(this, L.t("Готовим предпросмотр…"), null, new String[]{}, null);
-        Bg.run(() -> {
-            Lib.Item it = Lib.newItem(L.t("Из галереи · ") + new java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(new java.util.Date()));
-            it.tag = "gallery";
-            it.origin = org;
-            Lib.Slot a = null, b = null;
-            try {
-                a = Lib.importUri(this, it, first);
-                if (second != null) b = Lib.importUri(this, it, second);
-                if (b == null) {
-                    it.base = a;
-                    it.cover = Smart.slotFor(this, it, a, Store.COVER);
-                    it.inner = Smart.slotFor(this, it, a, Store.INNER);
-                } else {                                 // пара: первое — внешний экран, второе — внутренний
-                    it.base = b;
-                    it.cover = Smart.slotFor(this, it, a, Store.COVER);
-                    it.inner = Smart.slotFor(this, it, b, Store.INNER);
-                }
-            } catch (Throwable e) { Store.log(this, L.t("импорт не удался: ") + e.getClass().getSimpleName()); a = null; }
-            boolean ok = a != null;
-            runOnUiThread(() -> {
-                wait.dismiss();
-                if (!ok) { Toast.makeText(this, L.t("Не удалось открыть файл"), Toast.LENGTH_LONG).show(); return; }
-                Lib.put(this, it);
-                Intent x = new Intent(this, ApplyActivity.class);
-                x.putExtra("item", it.id);
-                x.putExtra("fresh", true);               // не применили и не сохранили — удалится
-                startActivityForResult(x, REQ_APPLY_ITEM);
-            });
+        runImport(job, wait, true, null, () -> {
+            Lib.Slot a = job.read(first);
+            Lib.Slot b = second == null ? a : job.read(second);
+            job.item.base = b;
+            job.item.cover = Smart.slotFor(this, job.item, a, Store.COVER);
+            job.item.inner = Smart.slotFor(this, job.item, b, Store.INNER);
+            return null;
         });
     }
 
@@ -1456,25 +1436,96 @@ abstract class LibraryPart extends DiscoverPart {
         try { startActivityForResult(i, REQ_ADD); } catch (Throwable e) { pickFile(); }
     }
 
-    void importAndCrop(Uri uri) {
+    private MediaImport galleryImport() {
+        return new MediaImport(this, L.t("Из галереи · ") +
+                new java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(new java.util.Date()), "gallery");
+    }
+
+    void importAndCrop(Uri uri, String target) {
+        MediaImport job = galleryImport();
         Dialog wait = Glass.sheet(this, L.t("Добавляем обои…"), L.t("Копируем файл в «Мои обои»"), new String[]{}, null);
+        runImport(job, wait, false, target, () -> {
+            job.item.base = job.read(uri);
+            job.item.cover = Smart.slotFor(this, job.item, job.item.base, Store.COVER);
+            job.item.inner = Smart.slotFor(this, job.item, job.item.base, Store.INNER);
+            return null;
+        });
+    }
+
+    /** Обои уже есть: «Применить» — открыть их окно применения, иначе просто сказать, где они. */
+    void openExisting(Lib.Item it, boolean applyNow) {
+        if (applyNow) {
+            Intent x = new Intent(this, ApplyActivity.class);
+            x.putExtra("item", it.id);
+            startActivityForResult(x, REQ_APPLY_ITEM);
+        } else {
+            android.widget.Toast.makeText(this, L.t("Эти обои уже есть в «Моих обоях»"), android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override void importFile(String token, boolean applyNow, String name, String tag) {
+        if (!applyNow) {
+            tab = "library";
+            sub = null;
+            if (dock != null && dock.getActive() != tabIndex(tab)) switchTab(tab); else build();
+        }
+        MediaImport job = new MediaImport(this, name != null ? name : L.t("Мои обои ") + (Lib.all(this).size() + 1), tag);
+        Dialog wait = Glass.sheet(this, L.t("Добавляем обои…"), null, new String[]{}, null);
+        runImport(job, wait, applyNow, null, () -> {
+            java.io.File file = MediaImport.files(this).take(token);
+            try {
+                job.item.origin = Lib.fileKey(file);
+                Lib.Item same = Lib.byOrigin(this, job.item.origin);
+                if (same != null) return same;
+                job.item.base = job.take(file);
+                return null;
+            } finally { file.delete(); }
+        });
+    }
+
+    // Work returns an existing item when the download was already saved.
+    private interface ImportWork { Lib.Item prepare() throws Exception; }
+
+    private MediaImport activeImport;
+
+    boolean importBusy() {
+        return activeImport != null || MediaImport.lookup(pendingImportId) != null;
+    }
+
+    private void runImport(MediaImport job, Dialog wait, boolean preview, String target, ImportWork work) {
+        activeImport = job;
+        wait.setOnCancelListener(d -> job.requestCancel());
         Bg.run(() -> {
-            Lib.Item it = Lib.newItem(L.t("Из галереи · ") + new java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(new java.util.Date()));
-            it.tag = "gallery";
-            Lib.Slot base = null;
-            try { base = Lib.importUri(this, it, uri); } catch (Throwable e) {
-                Store.log(this, L.t("импорт не удался: ") + e.getClass().getSimpleName());
+            Lib.Item existing = null;
+            String error = null;
+            try { existing = work.prepare(); }
+            catch (Exception | OutOfMemoryError ex) {
+                error = job.importError(ex);
+                Store.log(this, L.t("импорт не удался: ") + ex.getClass().getSimpleName());
             }
-            // кадры под оба экрана считаем сразу, в фоне — чтобы потом открытие обоев ничего не досчитывало
-            // в главном потоке и не переписывало библиотеку
-            if (base != null) {
-                try {
-                    if (it.cover == null) it.cover = Smart.slotFor(this, it, base, Store.COVER);
-                    if (it.inner == null) it.inner = Smart.slotFor(this, it, base, Store.INNER);
-                } catch (Throwable ignored) { }
-            }
-            Lib.Slot fBase = base;
-            runOnUiThread(() -> { wait.dismiss(); afterImport(it, fBase); });
+            Lib.Item same = existing;
+            String failure = error;
+            runOnUiThread(() -> {
+                boolean superseded = activeImport != job;
+                if (!superseded) activeImport = null;
+                boolean stopped = superseded || job.canceled || !wait.isShowing() || isDestroyed() || isFinishing();
+                if (!isDestroyed()) wait.dismiss();
+                if (stopped || failure != null || same != null) {
+                    Bg.run(job::cancel);
+                    if (stopped) return;
+                    if (failure != null && "url".equals(job.item.tag))
+                        Glass.sheet(this, L.t("Не получилось"), failure, new String[]{L.t("Закрыть")}, null);
+                    else if (failure != null) Toast.makeText(this, failure, Toast.LENGTH_LONG).show();
+                    else openExisting(same, preview);
+                    return;
+                }
+                MediaImport.stage(job.item);
+                if (preview) {
+                    Intent x = new Intent(this, ApplyActivity.class);
+                    x.putExtra("item", job.item.id).putExtra("fresh", true);
+                    startActivityForResult(x, REQ_APPLY_ITEM);
+                } else afterImport(job.item, target);
+            });
         });
     }
 
@@ -1522,99 +1573,68 @@ abstract class LibraryPart extends DiscoverPart {
 
     void importFromUrl(String url) {
         Object[] st = statusSheet(L.t("Скачиваем…"), "0%");
-        Dialog wait = (Dialog) st[0];
         TextView t = (TextView) st[1];
-        Bg.run(() -> {
-            String host = "";
-            try { host = android.net.Uri.parse(url).getHost(); if (host.startsWith("www.")) host = host.substring(4); } catch (Throwable ignored) { }
-            Lib.Item it = Lib.newItem(L.t("По ссылке") + (host == null || host.isEmpty() ? "" : " · " + host));
-            it.tag = "url";
-            Lib.Slot base = null;
-            String err = null;
-            try {
-                java.io.File tmp = new java.io.File(getCacheDir(), "url.tmp");
-                String type = Catalog.download(url, tmp, pct -> runOnUiThread(() -> t.setText(pct + "%")));
-                boolean video = type != null ? type.startsWith("video/") : Catalog.isVideo(url);
-                boolean image = type != null && type.startsWith("image/");
-                if (!video && !image && !Catalog.isVideo(url) && !url.toLowerCase().matches(".*\\.(jpe?g|png|webp|heic|gif)(\\?.*)?$")) {
-                    throw new IllegalStateException("not media: " + type);
-                }
-                String ext = video ? "mp4" : Catalog.ext(url);
-                try (java.io.InputStream in = new java.io.FileInputStream(tmp)) { base = Lib.importStream(this, it, in, video, ext); }
-                tmp.delete();
-            } catch (Throwable e) {
-                err = e.getMessage();
-                Store.log(this, L.t("ссылка: ") + err);
-            }
-            Lib.Slot fBase = base;
-            String fErr = err;
-            runOnUiThread(() -> {
-                wait.dismiss();
-                if (fBase == null) {
-                    Glass.sheet(this, L.t("Не получилось"), fErr != null && fErr.startsWith("not media")
-                                    ? L.t("По ссылке не картинка и не видео. Нужна прямая ссылка на файл, а не на страницу.")
-                                    : L.t("Не удалось скачать файл. Проверьте ссылку и интернет."),
-                            new String[]{L.t("Закрыть")}, null);
-                    return;
-                }
-                tab = "library";
-                afterImport(it, fBase);
-            });
+        String host = Uri.parse(url).getHost();
+        MediaImport job = new MediaImport(this, L.t("По ссылке") +
+                (host == null || host.isEmpty() ? "" : " · " + host.replaceFirst("^www[.]", "")), "url");
+        runImport(job, (Dialog) st[0], false, null, () -> {
+            java.io.File tmp = MediaImport.download(this, url, pct -> runOnUiThread(() -> t.setText(pct + "%")));
+            try { job.item.base = job.take(tmp); }
+            finally { tmp.delete(); }
+            return null;
         });
     }
 
-    /** После добавления файла: выбор экранов и обрезка. */
     /** Добавленные, но ещё не подтверждённые обои (выбор экранов и обрезка не закончены). */
     String pendingImportId;
 
     void dropPendingImport() {
         if (pendingImportId == null) return;
-        Lib.delete(this, pendingImportId);
+        MediaImport.drop(pendingImportId);
         pendingImportId = null;
         refreshLibrary();
     }
 
-    void afterImport(Lib.Item it, Lib.Slot fBase) {
-                if (fBase == null) {
-                    Toast.makeText(this, L.t("Не удалось открыть файл"), Toast.LENGTH_LONG).show();
-                    return;
-                }
-                it.base = fBase;
-                Lib.put(this, it);
-                pendingImportId = it.id;                 // пока не выбрали экраны и не обрезали — это ещё черновик
-                if (addFor != null) {
-                    applyAfterCrop = addFor;
-                    String target = addFor;
-                    addFor = null;
-                    openCrop(it.id, new String[]{target});
-                    return;
-                }
-                if (!Store.foldable(this)) {openCrop(it.id,new String[]{here});return;}
+    void afterImport(Lib.Item it, String target) {
+        if ("url".equals(it.tag)) tab = "library";
+        Lib.Slot fBase = it.base;
+        pendingImportId = it.id;
+        applyAfterCrop = target;
+        autoCompanion = null;
+        if (target != null) {
+            openCrop(it.id, new String[]{target});
+            return;
+        }
+        if (!Store.foldable(this)) { openCrop(it.id, new String[]{here}); return; }
         boolean image = !fBase.video();
-                String[] opts = image
-                        ? new String[]{L.t("Пара из одной картинки — авто"), L.t("Пара: обрезать под каждый экран"), L.t("Только внешний"), L.t("Только внутренний")}
-                        : new String[]{L.t("Пара: внешний и внутренний"), L.t("Только внешний"), L.t("Только внутренний")};
-                boolean[] chosen = {false};
-                Dialog pick = Glass.sheet(this, L.t("Для каких экранов?"),
-                        image ? L.t("«Авто»: вы обрезаете картинку под один экран, а версию для второго приложение сделает само — с мягко размытыми краями.")
-                              : L.t("Обрезка подгонит обои точно под размер каждого экрана."),
-                        opts, i -> {
-                            chosen[0] = true;
-                            int k = image ? i - 1 : i;
-                            if (image && i == 0) {
-                                // Основной экран — тот, чьи пропорции ближе к картинке
-                                float a = fBase.w / (float) Math.max(1, fBase.h);
-                                String primary = a < 0.65f ? Store.COVER : Store.INNER;
-                                autoCompanion = it.id;
-                                openCrop(it.id, new String[]{primary});
-                                return;
-                            }
-                            String[] sc = k == 0 ? new String[]{Store.INNER, Store.COVER}
-                                    : k == 1 ? new String[]{Store.COVER} : new String[]{Store.INNER};
-                            openCrop(it.id, sc);
-                        });
-                // закрыли крестиком — ничего не выбрали, значит и в «Мои обои» не добавляем
-                if (pick != null) pick.setOnDismissListener(d -> { if (!chosen[0]) dropPendingImport(); });
+        String[] opts = image
+                ? new String[]{L.t("Пара из одной картинки — авто"), L.t("Пара: обрезать под каждый экран"), L.t("Только внешний"), L.t("Только внутренний")}
+                : new String[]{L.t("Пара: внешний и внутренний"), L.t("Только внешний"), L.t("Только внутренний")};
+        boolean[] chosen = {false};
+        Dialog pick = Glass.sheet(this, L.t("Для каких экранов?"),
+                image ? L.t("«Авто»: вы обрезаете картинку под один экран, а версию для второго приложение сделает само — с мягко размытыми краями.")
+                      : L.t("Обрезка подгонит обои точно под размер каждого экрана."),
+                opts, i -> {
+                    chosen[0] = true;
+                    int k = image ? i - 1 : i;
+                    if (image && i == 0) {
+                        // Основной экран — тот, чьи пропорции ближе к картинке
+                        float a = fBase.w / (float) Math.max(1, fBase.h);
+                        String primary = a < 0.65f ? Store.COVER : Store.INNER;
+                        autoCompanion = it.id;
+                        openCrop(it.id, new String[]{primary});
+                        return;
+                    }
+                    String[] sc = k == 0 ? new String[]{Store.INNER, Store.COVER}
+                            : k == 1 ? new String[]{Store.COVER} : new String[]{Store.INNER};
+                    openCrop(it.id, sc);
+                });
+        // закрыли крестиком — ничего не выбрали, значит и в «Мои обои» не добавляем
+        pick.setOnDismissListener(d -> {
+            if (chosen[0]) return;
+            MediaImport.drop(it.id);
+            if (it.id.equals(pendingImportId)) pendingImportId = null;
+        });
     }
 
     void openPreview(String id) {

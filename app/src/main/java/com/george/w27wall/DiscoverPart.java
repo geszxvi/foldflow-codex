@@ -413,15 +413,18 @@ abstract class DiscoverPart extends ScreensPart {
         progress.setEnabled(false);
         String was = progress.getText().toString();
         Bg.run(() -> {
-            java.io.File f = new java.io.File(getCacheDir(), "daily_" + Math.abs(h.id.hashCode()) + (h.video ? ".mp4" : ".jpg"));
-            boolean ok;
-            try { Catalog.download(h.full, f, p -> runOnUiThread(() -> progress.setText(p + "%"))); ok = true; }
-            catch (Throwable e) { ok = false; Store.log(this, L.t("подборка дня: ") + e.getMessage()); }
-            boolean fok = ok;
+            java.io.File file = null;
+            String error = null;
+            try { file = MediaImport.download(this, h.full, p -> runOnUiThread(() -> progress.setText(p + "%"))); }
+            catch (Exception ex) { if (ex instanceof ImportFiles.Failure) error = MediaImport.message(ex); }
+            java.io.File f = file;
+            String failure = error;
             runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) { if (f != null) f.delete(); return; }
                 progress.setEnabled(true);
-                progress.setText(fok ? was : L.t("Повторить"));
-                if (fok) importFile(f.getAbsolutePath(), h.video, applyNow, name, tag);
+                progress.setText(f != null ? was : L.t("Повторить"));
+                if (f != null) importFile(f.getName(), applyNow, name, tag);
+                else if (failure != null) Toast.makeText(this, failure, Toast.LENGTH_LONG).show();
             });
         });
     }

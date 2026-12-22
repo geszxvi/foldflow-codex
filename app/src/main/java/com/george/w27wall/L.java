@@ -266,6 +266,11 @@ final class L {
         m.put("Поставить эти обои сейчас?", "Set this wallpaper now?");
         m.put("Поставить", "Set");
         m.put("Позже", "Later");
+        m.put("Обои сохранены, но вторую версию создать не удалось.", "Wallpaper saved. Couldn't create the second version.");
+        m.put("Недостаточно свободного места", "Not enough free space");
+        m.put("Файл слишком большой или разрешение слишком высокое", "File size or resolution is too large");
+        m.put("Нет доступа к файлу. Выберите его заново.", "Can't access the file. Select it again.");
+        m.put("Не удалось сохранить обои. Проверьте свободное место.", "Couldn't save the wallpaper. Check available storage.");
         m.put("Не удалось открыть файл", "Couldn't open the file");
         m.put("Шаг ", "Step ");
         m.put(" из ", " of ");

@@ -346,9 +346,9 @@ public class ApplyActivity extends Activity {
         if (fresh || !item.kept) {
             LinearLayout later = Glass.orbPill(this, R.drawable.ic_download, fresh ? L.t("Сохранить") : L.t("Оставить"), false, narrow);
             later.setOnClickListener(v -> {
-                done = true;
                 item.kept = true;
-                Lib.put(this, item);
+                if (!MediaImport.save(this, item)) return;
+                done = true;
                 setResult(RESULT_FIRST_USER, new Intent().putExtra("item", item.id));
                 finish();
             });
@@ -601,7 +601,10 @@ public class ApplyActivity extends Activity {
                 runOnUiThread(()->{
                     if(isDestroyed()||isFinishing()){Lib.purge(this,copy);return;}
                     wait.dismiss();
-                    Lib.put(this,copy);
+                    if (copy.staging != null) {
+                        MediaImport.stage(copy);
+                        MediaImport.drop(src.id);
+                    } else Lib.put(this,copy);
                     item=copy;fresh=true;
                     getIntent().putExtra("item",copy.id).putExtra("fresh",true);
                     setResult(RESULT_CANCELED,new Intent().putExtra("item",copy.id).putExtra("fresh",true));
@@ -686,9 +689,9 @@ public class ApplyActivity extends Activity {
     private void finishApply() {
         java.util.List<String> sc = new java.util.ArrayList<>();
         for (int i = 0; i < 2; i++) if (on[i]) sc.add(SCREENS[i]);
-        done = true;
         item.kept=true;
-        Lib.put(this,item);
+        if (!MediaImport.save(this, item)) return;
+        done = true;
         setResult(RESULT_OK, new Intent().putExtra("item", item.id).putExtra("screens", sc.toArray(new String[0]))
                 .putExtra("target", target).putExtra("tone_light", darkText));
         finish();

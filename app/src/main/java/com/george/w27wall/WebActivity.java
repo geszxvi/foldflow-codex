@@ -184,19 +184,21 @@ public class WebActivity extends Activity {
         Glass.showSheet(this, d, box);
         String host = addr.getText().toString();
         Bg.run(() -> {
-            java.io.File f = new java.io.File(getCacheDir(), "web_" + System.currentTimeMillis() + ".jpg");
-            boolean ok;
-            try { Catalog.download(url, f, p -> runOnUiThread(() -> pct.setText(p + "%"))); ok = f.length() > 10_000; }
-            catch (Throwable e) { ok = false; Store.log(this, L.t("скачивание: ") + e.getMessage()); }
-            boolean fok = ok;
+            java.io.File file = null;
+            String error = L.t("Сайт не отдал картинку. Откройте её крупнее и попробуйте ещё раз.");
+            try { file = MediaImport.download(this, url, p -> runOnUiThread(() -> pct.setText(p + "%"))); }
+            catch (Exception ex) { if (ex instanceof ImportFiles.Failure) error = MediaImport.message(ex); }
+            java.io.File f = file;
+            String failure = error;
             runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) { if (f != null) f.delete(); return; }
                 d.dismiss();
-                if (!fok) {
-                    Glass.sheet(this, L.t("Не получилось"), L.t("Сайт не отдал картинку. Откройте её крупнее и попробуйте ещё раз."),
-                            new String[]{L.t("Закрыть")}, null);
+                if (f == null || f.length() <= 10_000) {
+                    if (f != null) f.delete();
+                    Glass.sheet(this, L.t("Не получилось"), failure, new String[]{L.t("Закрыть")}, null);
                     return;
                 }
-                setResult(RESULT_OK, new Intent().putExtra("path", f.getAbsolutePath()).putExtra("apply", apply)
+                setResult(RESULT_OK, new Intent().putExtra("importToken", f.getName()).putExtra("apply", apply)
                         .putExtra("name", L.t("Интернет · ") + host));
                 finish();
             });

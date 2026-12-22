@@ -30,7 +30,7 @@ final class CatalogPane extends FrameLayout {
 
     /** Что умеет главное окно: принять скачанный файл в «Мои обои» или сразу открыть «Применить». */
     interface Host {
-        void importFile(String path, boolean video, boolean apply, String name, String tag);
+        void importFile(String token, boolean apply, String name, String tag);
         /** Выбрать картинку из галереи (для «Изменить фото» и «Видео из фото»). */
         void pickImage(java.util.function.Consumer<android.net.Uri> done);
         /** Открыть сохранённые обои: apply — сразу экран «Применить», иначе только сообщить, что сохранены. */
@@ -1020,22 +1020,25 @@ final class CatalogPane extends FrameLayout {
         d.setCancelable(false);
         Glass.showSheet(a, d, box);
         Bg.run(() -> {
-            java.io.File f = new java.io.File(a.getCacheDir(), "import_" + h.id + (h.video ? ".mp4" : ".jpg"));
-            boolean ok;
-            try { Catalog.download(h.full, f, p -> a.runOnUiThread(() -> pct.setText(p + "%"))); ok = true; }
-            catch (Throwable e) {
-                ok = false;
-                // у части снимков NASA нет «большого» варианта — берём оригинал
-                if (h.full.contains("~large.jpg")) {
-                    try { Catalog.download(h.full.replace("~large.jpg", "~orig.jpg"), f, p -> a.runOnUiThread(() -> pct.setText(p + "%"))); ok = true; }
-                    catch (Throwable e2) { Store.log(a, L.t("скачивание: ") + e2.getMessage()); }
-                } else Store.log(a, L.t("скачивание: ") + e.getMessage());
+            java.io.File file = null;
+            String error = L.t("Не удалось скачать файл. Попробуйте ещё раз.");
+            java.util.function.IntConsumer progress = p -> a.runOnUiThread(() -> pct.setText(p + "%"));
+            try {
+                try { file = MediaImport.download(a, h.full, progress); }
+                catch (Exception ex) {
+                    if (ex instanceof ImportFiles.Failure || !h.full.contains("~large.jpg")) throw ex;
+                    file = MediaImport.download(a, h.full.replace("~large.jpg", "~orig.jpg"), progress);
+                }
+            } catch (Exception ex) {
+                if (ex instanceof ImportFiles.Failure) error = MediaImport.message(ex);
             }
-            boolean fok = ok;
+            java.io.File f = file;
+            String failure = error;
             a.runOnUiThread(() -> {
+                if (a.isFinishing() || a.isDestroyed()) { if (f != null) f.delete(); return; }
                 d.dismiss();
-                if (!fok) {
-                    Glass.sheet(a, L.t("Не получилось"), L.t("Не удалось скачать файл. Попробуйте ещё раз."), new String[]{L.t("Закрыть")}, null);
+                if (f == null) {
+                    Glass.sheet(a, L.t("Не получилось"), failure, new String[]{L.t("Закрыть")}, null);
                     return;
                 }
                 // Дальше — в главном окне: «Мои обои» или сразу окно «Применить»
@@ -1044,7 +1047,7 @@ final class CatalogPane extends FrameLayout {
                 // у музея, NASA и открытых фото в названии — автор/лицензия (так требует открытая лицензия)
                 String nm = !src.equals("Wallhaven") && (query.isEmpty() || !src.equals("Pixabay")) ? h.credit
                         : query.isEmpty() ? src : src + " · " + query;
-                host.importFile(f.getAbsolutePath(), h.video, apply, nm, src.toLowerCase());
+                host.importFile(f.getName(), apply, nm, src.toLowerCase());
             });
         });
     }

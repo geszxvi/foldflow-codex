@@ -121,7 +121,7 @@ public class CropActivity extends Activity {
         } else {
             if(getIntent().getBooleanExtra("draft",false)){
                 Bundle b=new Bundle();Lib.draft(b,item);getIntent().putExtras(b);
-            }else Lib.put(this, item);
+            } else if (!MediaImport.save(this, item)) return;
             setResult(RESULT_OK, getIntent());
             finish();
         }

@@ -288,7 +288,7 @@ abstract class HostBase extends Activity {
     abstract void openCrop(String id, String[] screens);
     abstract void openPreview(String id);
     abstract void pickFile();
-    abstract void importFile(String path, boolean video, boolean applyNow, String name, String tag);
+    abstract void importFile(String token, boolean applyNow, String name, String tag);
     abstract String animationSummary();
     abstract String effectsSummary();
 }

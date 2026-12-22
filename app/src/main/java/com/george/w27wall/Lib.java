@@ -4,8 +4,6 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.media.MediaMetadataRetriever;
-import android.net.Uri;
-import android.webkit.MimeTypeMap;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -45,6 +43,7 @@ final class Lib {
     static final class Item {
         Item copy() {
             Item i = new Item();
+            i.staging = staging;
             i.id = id; i.name = name; i.created = created;
             i.base = base == null ? null : base.copy();
             i.cover = cover == null ? null : cover.copy();
@@ -53,6 +52,7 @@ final class Lib {
             return i;
         }
 
+        File staging;  // Private import only, never persisted.
         String id, name;
         String folder = "", previous = "";
         boolean ready;
@@ -114,7 +114,7 @@ final class Lib {
         return f;
     }
 
-    static File dir(Context c, Item it)             { return new File(root(c), it.id); }
+    static File dir(Context c, Item it)             { return it.staging != null ? it.staging : new File(root(c), it.id); }
     static File source(Context c, Item it, Slot s)  { return new File(dir(c, it), s.src); }
 
     /** Кадр для показа: у картинки — сама картинка, у видео — start / mid / end. */
@@ -138,48 +138,72 @@ final class Lib {
     }
 
     private static List<Item> readAll(Context c) {
-        List<Item> out = new ArrayList<>();
-        try {
-            File f = new File(root(c), "index.json");
-            if (!f.exists()) return out;
-            byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
-            JSONArray arr = new JSONArray(new String(b, "UTF-8"));
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.getJSONObject(i);
-                Item it = new Item();
-                it.id = o.getString("id");
-                it.name = o.optString("name", L.t("Обои"));
-                it.created = o.optLong("created");
-                it.base = slotFrom(o.optJSONObject("base"));
-                it.cover = slotFrom(o.optJSONObject("cover"));
-                it.inner = slotFrom(o.optJSONObject("inner"));
-                it.tag = o.optString("tag", "");
-                it.fav = o.optBoolean("fav", false);
-                it.kept = o.optBoolean("kept", true);
-                it.origin = o.optString("origin", "");
-                it.folder = o.optString("folder","");
-                it.previous = o.optString("previous","");
-                it.ready = o.optBoolean("ready",false);
-                it.scene = o.optString("scene", "");
-                // The old waves and the newer loop once shared an ID. Keep both
-                // addressable without changing any saved file or active library ID.
-                if (("col:resonance_1".equals(it.origin) || "col:resonance_1:phone2".equals(it.origin))
-                        && it.inner != null && it.inner.src != null && source(c, it, it.inner).length() == 6611187L) {
-                    it.origin = it.origin.replace("resonance_1", "resonance_waves_v1");
-                    if (it.name.matches("Fold Flow( 2)? · (Резонанс|Resonance)"))
-                        it.name += it.name.endsWith("Resonance") ? " · Waves" : " · Волны";
-                }
-                out.add(it);
-            }
-        } catch (Throwable ignored) { }
-        return out;
+        List<Item> items = new ArrayList<>();
+        try { readIndex(c, items); } catch (Exception ignored) { }
+        return items;
     }
 
-    static synchronized void saveAll(Context c, List<Item> items) {
+    private static void readIndex(Context c, List<Item> out) throws Exception {
+        File f = new File(root(c), "index.json");
+        if (!f.exists()) return;
+        byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
+        JSONArray arr = new JSONArray(new String(b, "UTF-8"));
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.getJSONObject(i);
+            Item it = new Item();
+            it.id = o.getString("id");
+            it.name = o.optString("name", L.t("Обои"));
+            it.created = o.optLong("created");
+            it.base = slotFrom(o.optJSONObject("base"));
+            it.cover = slotFrom(o.optJSONObject("cover"));
+            it.inner = slotFrom(o.optJSONObject("inner"));
+            it.tag = o.optString("tag", "");
+            it.fav = o.optBoolean("fav", false);
+            it.kept = o.optBoolean("kept", true);
+            it.origin = o.optString("origin", "");
+            it.folder = o.optString("folder","");
+            it.previous = o.optString("previous","");
+            it.ready = o.optBoolean("ready",false);
+            it.scene = o.optString("scene", "");
+            // The old waves and the newer loop once shared an ID. Keep both
+            // addressable without changing any saved file or active library ID.
+            if (("col:resonance_1".equals(it.origin) || "col:resonance_1:phone2".equals(it.origin))
+                    && it.inner != null && it.inner.src != null && source(c, it, it.inner).length() == 6611187L) {
+                it.origin = it.origin.replace("resonance_1", "resonance_waves_v1");
+                if (it.name.matches("Fold Flow( 2)? · (Резонанс|Resonance)"))
+                    it.name += it.name.endsWith("Resonance") ? " · Waves" : " · Волны";
+            }
+            out.add(it);
+        }
+    }
+
+    static synchronized boolean indexed(Context c, String id) throws Exception {
+        List<Item> items = new ArrayList<>();
+        readIndex(c, items);
+        for (Item it : items) if (id.equals(it.id)) return true;
+        return false;
+    }
+
+    // Never replace an unreadable index with a single newly imported item.
+    static synchronized boolean appendImport(Context c, Item item) {
+        if (item.staging != null) return false;
+        try {
+            List<Item> items = new ArrayList<>();
+            readIndex(c, items);
+            for (Item old : items) if (old.id.equals(item.id)) return false;
+            items.add(0, item);
+            return saveAll(c, items);
+        } catch (Exception unreadable) { return false; }
+    }
+
+    static synchronized boolean saveAll(Context c, List<Item> items) {
+        File tmp = new File(root(c), "index.json.tmp");
+        File idx = new File(root(c), "index.json");
         try {
             JSONArray arr = new JSONArray();
             for (Item it : items) {
                 JSONObject o = new JSONObject();
+                if (it.staging != null) return false;
                 o.put("id", it.id);
                 o.put("name", it.name);
                 o.put("created", it.created);
@@ -196,32 +220,35 @@ final class Lib {
                 if (it.ready) o.put("ready",true);
                 arr.put(o);
             }
-            File tmp = new File(root(c), "index.json.tmp");
-            try (OutputStream os = new FileOutputStream(tmp)) { os.write(arr.toString().getBytes("UTF-8")); }
-            File idx = new File(root(c), "index.json");
-            tmp.renameTo(idx);
+            try (FileOutputStream os = new FileOutputStream(tmp)) {
+                os.write(arr.toString().getBytes("UTF-8"));
+            }
+            if (!tmp.renameTo(idx)) { tmp.delete(); return false; }
+        } catch (Exception failed) { tmp.delete(); return false; }
+        // The rename committed the index. A cache or notification failure must not undo the media move.
+        try {
             cache = new ArrayList<>();
             for (Item it : items) cache.add(it.copy());
             cacheStamp = idx.lastModified() ^ idx.length();
-        } catch (Throwable ignored) { cache = null; }
-        // Сообщаем обоям, что библиотека изменилась
-        Store.prefs(c).edit().putLong("library_rev", System.currentTimeMillis()).apply();
+            Store.prefs(c).edit().putLong("library_rev", System.currentTimeMillis()).apply();
+        } catch (RuntimeException ignored) { cache = null; }
+        return true;
     }
 
     static Item get(Context c, String id) {
         if (id == null) return null;
         for (Item it : all(c)) if (it.id.equals(id)) return it;
-        return null;
+        return MediaImport.lookup(id);
     }
 
-    static synchronized void put(Context c, Item item) {
+    static synchronized boolean put(Context c, Item item) {
         List<Item> items = all(c);
         boolean found = false;
         for (int i = 0; i < items.size(); i++) {
             if (items.get(i).id.equals(item.id)) { items.set(i, item); found = true; }
         }
         if (!found) items.add(0, item);
-        saveAll(c, items);
+        return saveAll(c, items);
     }
 
     static synchronized void delete(Context c, String id) {
@@ -397,16 +424,6 @@ final class Lib {
     }
 
     /** Копирует файл в папку обоев и готовит кадры. Не из главного потока. */
-    static Slot importUri(Context c, Item it, Uri uri) throws Exception {
-        String mime = c.getContentResolver().getType(uri);
-        boolean video = mime == null || !mime.startsWith("image/");
-        String ext = mime == null ? null : MimeTypeMap.getSingleton().getExtensionFromMimeType(mime);
-        if (ext == null) ext = video ? "mp4" : "jpg";
-        try (InputStream in = c.getContentResolver().openInputStream(uri)) {
-            return importStream(c, it, in, video, ext);
-        }
-    }
-
     static Slot importStream(Context c, Item it, InputStream in, boolean video, String ext) throws Exception {
         File d = dir(c, it);
         d.mkdirs();
@@ -419,21 +436,24 @@ final class Lib {
             int n;
             while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
         }
-        if (video) {
+        return prepareSlot(c, it, s, dst);
+    }
+
+    static Slot prepareSlot(Context c, Item it, Slot s, File dst) throws Exception {
+        File d = dst.getParentFile();
+        if (s.video()) {
             // Тяжёлое видео пережимаем под экран с частыми ключевыми кадрами — старт анимации мгновенный
-            try {
-                MediaMetadataRetriever probe = new MediaMetadataRetriever();
+            try (MediaMetadataRetriever probe = new MediaMetadataRetriever()) {
                 probe.setDataSource(dst.getAbsolutePath());
                 int pw = Integer.parseInt(probe.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
                 int ph = Integer.parseInt(probe.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
-                probe.release();
                 if (Transcode.needed(dst, pw, ph)) {
                     File light = new File(d, s.src + ".light.mp4");
-                    if (Transcode.run(dst, light) && light.length() > 0) {
-                        dst.delete();
-                        light.renameTo(dst);
-                        Store.log(c, L.t("видео облегчено: ") + (dst.length() / 1024 / 1024) + L.t(" МБ"));
-                    }
+                    try {
+                        if (Transcode.run(dst, light) && light.length() > 0 && light.renameTo(dst)) {
+                            Store.log(c, L.t("видео облегчено: ") + (dst.length() / 1024 / 1024) + L.t(" МБ"));
+                        }
+                    } finally { light.delete(); }
                 }
             } catch (Throwable ignored) { }
             MediaMetadataRetriever r = new MediaMetadataRetriever();
@@ -456,10 +476,11 @@ final class Lib {
             if (bmp == null) throw new IllegalStateException("not an image");
             s.src = s.src.substring(0, s.src.lastIndexOf('.')) + ".jpg";
             File jpg = new File(d, s.src);
-            try (OutputStream os = new FileOutputStream(jpg)) { bmp.compress(Bitmap.CompressFormat.JPEG, 95, os); }
-            s.w = bmp.getWidth();
-            s.h = bmp.getHeight();
-            bmp.recycle();
+            try (OutputStream os = new FileOutputStream(jpg)) {
+                if (!bmp.compress(Bitmap.CompressFormat.JPEG, 95, os)) throw new java.io.IOException();
+                s.w = bmp.getWidth();
+                s.h = bmp.getHeight();
+            } finally { bmp.recycle(); }
         }
         return s;
     }
@@ -488,6 +509,10 @@ final class Lib {
     static Item cutCopy(Context c,Item src,long start,long split,long end)throws Exception{
         Item out=newItem(src.shown(c)+" · "+(split>0?L.t("Моя пара"):L.t("Мой фрагмент")));
         out.kept=false;out.tag="studio";
+        if (src.staging != null) {
+            out.id = UUID.randomUUID().toString();
+            out.staging = MediaImport.files(c).create(true);
+        }
         File input=source(c,src,src.base);
         try{
             out.cover=clip(c,out,input,start,split>0?split:end);
@@ -499,8 +524,9 @@ final class Lib {
 
     private static void saveFrame(Bitmap b, File f) throws Exception {
         if (b == null) return;
-        try (OutputStream os = new FileOutputStream(f)) { b.compress(Bitmap.CompressFormat.JPEG, 92, os); }
-        b.recycle();
+        try (OutputStream os = new FileOutputStream(f)) {
+            if (!b.compress(Bitmap.CompressFormat.JPEG, 92, os)) throw new java.io.IOException();
+        } finally { b.recycle(); }
     }
 
     /** Декодирует файл не крупнее maxSide по длинной стороне. */
