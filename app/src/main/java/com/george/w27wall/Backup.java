@@ -1,14 +1,12 @@
 package com.george.w27wall;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.HashSet;
@@ -16,23 +14,24 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 /** Резервная копия «Моих обоев» и настроек в один ZIP-файл. */
 final class Backup {
 
-    private static boolean settingKey(String k) {
-        return k.startsWith("fx_") || k.startsWith("sys_") || k.startsWith("active_")
-                || k.startsWith("adj_") || k.equals("app_lang") || k.equals(Store.KEY_MODE) || k.equals(Store.KEY_HOLD) || k.equals(Store.KEY_SPEED);
+    private static void write(ZipOutputStream zip, BackupArchive budget, String name, byte[] data) throws Exception {
+        budget.account(name, data.length);
+        zip.putNextEntry(new ZipEntry(name));
+        zip.write(data);
+        zip.closeEntry();
     }
 
     static void export(Context c, OutputStream os, char[] pass) throws Exception {
-        // Pin only the previews used by this archive. Don't block cache I/O on the provider.
+        BackupArchive budget = new BackupArchive();
         Set<String> saved = new HashSet<>(), pinned = new HashSet<>();
-        try (ZipOutputStream z = new ZipOutputStream(os)) {
-            File root = Lib.root(c);
-            byte[] buf = new byte[1 << 16];
+        try (ZipOutputStream zip = new ZipOutputStream(os)) {
+            byte[] index;
+            Map<String, ?> prefs;
             synchronized (Lib.class) {
                 for (Lib.Item it : Lib.storageSnapshot(c)) if (it.kept || it.ready) {
                     saved.add(it.id);
@@ -41,45 +40,65 @@ final class Backup {
                         pinned.add(it.id);
                     }
                 }
+                index = LibraryIndex.read(c);
+                prefs = Store.prefs(c).getAll();
             }
-            File[] dirs = root.listFiles();
-            if (dirs != null) for (File d : dirs) {
-                if (d.isDirectory()) {
-                    if(!saved.contains(d.getName()))continue;
-                    File[] fs = d.listFiles();
-                    if (fs == null) continue;
-                    for (File f : fs) {
-                        if (f.getName().endsWith("_rev.mp4")) continue;     // обратные видео пересоздадутся сами
-                        z.putNextEntry(new ZipEntry("library/" + d.getName() + "/" + f.getName()));
-                        try (InputStream in = new FileInputStream(f)) { int n; while ((n = in.read(buf)) > 0) z.write(buf, 0, n); }
-                        z.closeEntry();
+            JSONArray all = index == null ? new JSONArray() : new JSONArray(new String(index, "UTF-8"));
+            JSONArray filtered = new JSONArray();
+            byte[] buf = new byte[65536];
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject item = all.getJSONObject(i);
+                String id = item.getString("id");
+                if (!saved.remove(id)) continue;
+                File dir = new File(Lib.root(c), id);
+                if (java.nio.file.Files.isSymbolicLink(dir.toPath())) throw new java.io.IOException();
+                Set<String> files = new java.util.LinkedHashSet<>();
+                for (String key : new String[]{"base", "cover", "inner"}) {
+                    JSONObject slot = item.optJSONObject(key);
+                    if (slot == null) continue;
+                    String src = slot.getString("src");
+                    files.add(src);
+                    if ("video".equals(slot.optString("type", "video"))) {
+                        for (String frame : new String[]{"start", "mid", "end"}) {
+                            String name = src + "_" + frame + ".jpg";
+                            if (new File(dir, name).isFile()) files.add(name);
+                        }
                     }
-                } else if (d.getName().equals("index.json")) {
-                    z.putNextEntry(new ZipEntry("library/index.json"));
-                    JSONArray all=new JSONArray(new String(java.nio.file.Files.readAllBytes(d.toPath()),"UTF-8"));
-                    JSONArray filtered=new JSONArray();
-                    for(int i=0;i<all.length();i++)if(saved.contains(all.getJSONObject(i).getString("id")))filtered.put(all.getJSONObject(i));
-                    z.write(filtered.toString().getBytes("UTF-8"));
-                    z.closeEntry();
                 }
+                if (files.isEmpty()) throw new java.io.IOException();
+                for (String name : files) {
+                    File file = new File(dir, name);
+                    long length = file.length();
+                    if (length == 0 || !file.isFile() || java.nio.file.Files.isSymbolicLink(file.toPath()))
+                        throw new java.io.IOException();
+                    String path = "library/" + id + "/" + name;
+                    budget.account(path, length);
+                    zip.putNextEntry(new ZipEntry(path));
+                    try (InputStream in = new FileInputStream(file)) {
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            if (n <= 0 || n > length) throw new java.io.IOException();
+                            zip.write(buf, 0, n);
+                            length -= n;
+                        }
+                        if (length != 0) throw new java.io.IOException();
+                    }
+                    zip.closeEntry();
+                }
+                filtered.put(item);
             }
+            if (!saved.isEmpty()) throw new java.io.IOException();
+            write(zip, budget, "library/index.json", filtered.toString().getBytes("UTF-8"));
             JSONObject p = new JSONObject();
-            for (Map.Entry<String, ?> e : Store.prefs(c).getAll().entrySet()) {
-                if (!settingKey(e.getKey())) continue;
-                Object v = e.getValue();
-                JSONObject o = new JSONObject();
-                o.put("t", v instanceof Boolean ? "b" : v instanceof Integer ? "i" : v instanceof Long ? "l" : "s");
-                o.put("v", v);
-                p.put(e.getKey(), o);
+            for (Map.Entry<String, ?> e : prefs.entrySet()) {
+                String type = BackupSettings.type(e.getKey());
+                if (type.isEmpty()) continue;
+                p.put(e.getKey(), new JSONObject().put("t", type).put("v", e.getValue()));
             }
-            z.putNextEntry(new ZipEntry("settings.json"));
-            z.write(p.toString().getBytes("UTF-8"));
-            z.closeEntry();
-            if(pass!=null){
-                z.putNextEntry(new ZipEntry("ai.enc"));
-                z.write(crypt(true,pass,Ai.uid(c).getBytes("UTF-8")));
-                z.closeEntry();
-            }
+            BackupSettings.parse(p);
+            if (pass != null) write(zip, budget, "ai.enc", crypt(true, pass, Ai.uid(c).getBytes("UTF-8")));
+            // Write the required settings last. A failed media export must not look complete.
+            write(zip, budget, "settings.json", p.toString().getBytes("UTF-8"));
         } finally {
             for (String id : pinned) Lib.releasePreview(id);
             if (!pinned.isEmpty()) WallpaperStorage.schedule(c);
@@ -103,136 +122,82 @@ final class Backup {
     }
 
     private static final class Plan {
-        JSONObject settings;
+        Map<String, Object> settings;
         JSONArray items=new JSONArray();
         byte[] encrypted;
         String old;
         String summary;
     }
 
-    private static byte[] read(InputStream is,int max)throws Exception {
-        java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
-        byte[] buf=new byte[8192];int n;
-        while((n=is.read(buf))>0){
-            if(out.size()+n>max)throw new java.io.IOException();
-            out.write(buf,0,n);
+    private static Plan inspect(Context c, android.net.Uri uri, File tmp) throws Exception {
+        BackupArchive archive = BackupArchive.inspect(c, uri, tmp);
+        Plan plan = new Plan();
+        plan.settings = BackupSettings.parse(archive.settings);
+        plan.encrypted = archive.encrypted;
+        JSONObject legacy = archive.settings.optJSONObject("ai_uid");
+        if (legacy != null) plan.old = legacy.optString("v", null);
+        Set<String> seen = new HashSet<>();
+        for (Lib.Item item : Lib.storageSnapshot(c)) seen.add(item.id);
+        List<String> names = new java.util.ArrayList<>();
+        File root = Lib.root(c);
+        for (int i = 0; i < archive.index.length(); i++) {
+            JSONObject item = archive.index.getJSONObject(i);
+            String id = item.getString("id");
+            if (seen.contains(id) || new File(root, id).exists()) continue;
+            plan.items.put(item);
+            if (names.size() < 4) names.add(item.optString("name", id));
         }
-        return out.toByteArray();
-    }
-
-    // Extract into an isolated folder. No files become visible until confirmed.
-    private static Plan inspect(Context c,android.net.Uri uri,File tmp)throws Exception {
-        Plan plan=new Plan();
-        JSONArray arr=null;
-        try(ZipInputStream z=new ZipInputStream(c.getContentResolver().openInputStream(uri))){
-            ZipEntry e;byte[] buf=new byte[65536];
-            while((e=z.getNextEntry())!=null){
-                String name=e.getName();
-                if(e.isDirectory())continue;
-                if(name.equals("settings.json"))plan.settings=new JSONObject(new String(read(z,1048576),"UTF-8"));
-                else if(name.equals("ai.enc"))plan.encrypted=read(z,256);
-                else if(name.equals("library/index.json"))arr=new JSONArray(new String(read(z,16777216),"UTF-8"));
-                else if(name.matches("library/[a-zA-Z0-9_-]+/[a-zA-Z0-9_][a-zA-Z0-9_.-]*")){
-                    File out=new File(tmp,name);
-                    out.getParentFile().mkdirs();
-                    try(OutputStream os=new FileOutputStream(out)){
-                        int n;while((n=z.read(buf))>0){
-                            if(out.getParentFile().getUsableSpace()<33554432L)throw new java.io.IOException();
-                            os.write(buf,0,n);
-                        }
-                    }
-                }
-            }
-        }
-        if(plan.settings==null)throw new java.io.IOException();
-        JSONObject legacy=plan.settings.optJSONObject("ai_uid");
-        if(legacy!=null)plan.old=legacy.optString("v",null);
-        Set<String> seen=new HashSet<>();
-        for(Lib.Item it:Lib.all(c))seen.add(it.id);
-        java.util.List<String> names=new java.util.ArrayList<>();
-        if(arr!=null)for(int i=0;i<arr.length();i++){
-            JSONObject o=arr.getJSONObject(i);
-            String id=o.getString("id");
-            if(!id.matches("[a-zA-Z0-9_-]+")||!seen.add(id))continue;
-            File dir=new File(tmp,"library/"+id);
-            if(!dir.isDirectory()||new File(Lib.root(c),id).exists())continue;
-            boolean found=false;
-            for(String slot:new String[]{"base","cover","inner"}){
-                JSONObject s=o.optJSONObject(slot);
-                if(s==null)continue;
-                String src=s.getString("src");
-                if(!src.matches("[a-zA-Z0-9_][a-zA-Z0-9_.-]*")||!new File(dir,src).isFile())
-                    throw new java.io.IOException();
-                found=true;
-            }
-            if(!found)continue;
-            o.remove("previous");
-            plan.items.put(o);
-            if(names.size()<4)names.add(o.optString("name",id));
-        }
-        Set<String> groups=new java.util.LinkedHashSet<>();
-        Map<String,?> now=Store.prefs(c).getAll();
-        for(java.util.Iterator<String> it=plan.settings.keys();it.hasNext();){
-            String k=it.next();
-            if(!settingKey(k))continue;
-            Object v=plan.settings.getJSONObject(k).get("v");
-            String type=plan.settings.getJSONObject(k).getString("t");
-            Object old=now.get(k);
-            if((old instanceof Boolean&&!"b".equals(type))||(old instanceof Integer&&!"i".equals(type))||
-               (old instanceof Long&&!"l".equals(type))||(old instanceof String&&!"s".equals(type))||
-               (k.equals(Store.SYS_ROTATE_EVERY)&&!String.valueOf(v).matches("1|6|24")))throw new java.io.IOException();
-            if(v.equals(old))continue;
-            groups.add(k.startsWith("active_")?L.t("Экраны"):k.startsWith("fx_")||k.startsWith("adj_")?L.t("Эффекты"):
-                    k.startsWith("sys_")?L.t("Система"):k.equals("app_lang")?L.t("Язык"):L.t("Анимация"));
+        Set<String> groups = new java.util.LinkedHashSet<>();
+        Map<String, ?> now = Store.prefs(c).getAll();
+        for (Map.Entry<String, Object> entry : plan.settings.entrySet()) {
+            String k = entry.getKey();
+            if (entry.getValue().equals(now.get(k))) continue;
+            groups.add(k.startsWith("active_") ? L.t("Экраны") : k.startsWith("fx_") || k.startsWith("adj_")
+                    ? L.t("Эффекты") : k.startsWith("sys_") ? L.t("Система")
+                    : k.equals("app_lang") ? L.t("Язык") : L.t("Анимация"));
         }
         plan.summary=L.t("Новых обоев · ")+plan.items.length()+"\n"+String.join(", ",names)+(names.size()<plan.items.length()?"…":"")+
                 "\n"+L.t("Уже сохранённые обои останутся.")+"\n"+L.t("Изменения настроек · ")+(groups.isEmpty()?"—":String.join(", ",groups));
         return plan;
     }
 
-    private static int restore(Context c,Plan plan,File tmp,boolean transfer,char[] pass)throws Exception{
-        SharedPreferences.Editor ed=Store.prefs(c).edit();
-        java.util.Map<String,String> screens = new java.util.HashMap<>();
-        if(transfer){
-            String uid=plan.encrypted!=null?new String(crypt(false,pass,plan.encrypted),"UTF-8"):plan.old;
-            if(uid==null||!uid.matches("ff_[A-Za-z0-9]{21}"))throw new java.io.IOException();
-            ed.putString("ai_uid",uid);
+    private static int restore(Context c, Plan plan, File tmp, boolean transfer, char[] pass) throws Exception {
+        Map<String, Object> values = new java.util.LinkedHashMap<>(plan.settings);
+        if (transfer) {
+            String uid = plan.encrypted != null ? new String(crypt(false, pass, plan.encrypted), "UTF-8") : plan.old;
+            if (uid == null || !uid.matches("ff_[A-Za-z0-9]{21}")) throw new java.io.IOException();
+            values.put("ai_uid", uid);
         }
-        for(java.util.Iterator<String> it=plan.settings.keys();it.hasNext();){
-            String k=it.next();
-            if(!settingKey(k))continue;
-            JSONObject o=plan.settings.getJSONObject(k);
-            if(k.startsWith("active_")){
-                String id=o.getString("v");
-                if (LibraryIndex.safeId(id)) screens.put(k, id);
-                continue;
-            }
-            switch(o.getString("t")){
-                case "b":ed.putBoolean(k,o.getBoolean("v"));break;
-                case "i":ed.putInt(k,o.getInt("v"));break;
-                case "l":ed.putLong(k,o.getLong("v"));break;
-                case "s":ed.putString(k,o.getString("v"));break;
-            }
-        }
-        synchronized(Lib.class){
-            JSONArray merged=new JSONArray();
-            List<File> added=new java.util.ArrayList<>();
-            try{
-                for(int i=0;i<plan.items.length();i++){
-                    JSONObject o=plan.items.getJSONObject(i);
-                    String id=o.getString("id");
-                    File dst=new File(Lib.root(c),id);
-                    if(dst.exists()||Lib.get(c,id)!=null)continue;
-                    if(!LibraryIndex.mark(c,id) || !new File(tmp,"library/"+id).renameTo(dst))
-                        throw new java.io.IOException();
-                    added.add(dst);merged.put(o);
+        synchronized (Lib.class) {
+            Lib.storageSnapshot(c); // finish any previous recovery before preparing a new journal
+            File root = Lib.root(c);
+            ImportFiles.checkSpace(root, 2 * LibraryIndex.index(c).length() + 16 * ImportFiles.MIB);
+            JSONArray merged = new JSONArray();
+            List<String> added = new java.util.ArrayList<>();
+            File before = LibraryIndex.beginRestore(c);
+            try {
+                for (int i = 0; i < plan.items.length(); i++) {
+                    JSONObject item = plan.items.getJSONObject(i);
+                    String id = item.getString("id");
+                    File dst = new File(root, id);
+                    if (dst.exists() || Lib.get(c, id) != null) continue;
+                    File source = new File(tmp, "library/" + id);
+                    if (!source.isDirectory() || java.nio.file.Files.isSymbolicLink(source.toPath())
+                            || !LibraryIndex.mark(c, id) || !source.renameTo(dst))
+                        throw new java.io.IOException("Cannot install backup media");
+                    added.add(id);
+                    merged.put(item);
                 }
-                if(!added.isEmpty() && !Lib.mergeBackup(c,merged))throw new java.io.IOException();
-            }catch(Exception e){for(File dir:added)Lib.purgeRemoved(c, dir.getName());throw e;}
-            for(File dir:added)LibraryIndex.forget(c,dir.getName());
-            for (Map.Entry<String,String> screen : screens.entrySet())
-                if (Lib.available(c, screen.getValue())) ed.putString(screen.getKey(), screen.getValue());
-            if(!ed.putLong("library_rev",System.currentTimeMillis()).commit())throw new java.io.IOException();
+                if (!added.isEmpty() && !Lib.mergeBackup(c, merged)) throw new java.io.IOException("Index commit");
+                BackupSettings.commit(c, values, before.getName());
+            } catch (Exception failed) {
+                Lib.rollbackRestore(c);
+                for (String id : added) Lib.purgeRemoved(c, id);
+                throw failed;
+            }
+            before.delete(); // the settings receipt also handles a crash before this point
+            for (String id : added) LibraryIndex.forget(c, id);
+            WallpaperStorage.schedule(c);
             return added.size();
         }
     }
@@ -253,12 +218,13 @@ final class Backup {
     }
 
     static void open(SettingsActivity a,android.net.Uri uri,int req){
-        File tmp=new File(a.getCacheDir(),"restore-"+java.util.UUID.randomUUID());
+        File tmp=BackupArchive.session(a);
         if(req==HostBase.REQ_TRANSFER)password(a,p->run(a,uri,tmp,true,null,false,p),()->{});
         else run(a,uri,tmp,req==HostBase.REQ_BACKUP_SAVE,null,false,null);
     }
 
     private static void run(SettingsActivity a,android.net.Uri uri,File tmp,boolean save,Plan plan,boolean transfer,char[] pass){
+        if (plan != null) a.cancelPendingRestore = null;
         android.app.Dialog wait=Glass.sheet(a,save?L.t("Сохраняем копию…"):plan==null?L.t("Читаем копию…"):L.t("Восстанавливаем…"),null,new String[]{},null);
         wait.setCancelable(false);
         Bg.run(()->{
@@ -276,16 +242,20 @@ final class Backup {
                     restored=true;
                     message=L.t("Готово: добавлено обоев — ")+n+L.t(". Настройки восстановлены.");
                 }
+            }catch(ImportFiles.Failure limit){
+                message=limit.reason==ImportFiles.Reason.SPACE ? L.t("Недостаточно свободного места")
+                        : limit.reason==ImportFiles.Reason.SIZE ? L.t("Копия слишком большая. Допустимо до 2 ГиБ распакованных данных, 10 000 записей и 512 МиБ на медиафайл.")
+                        : L.t("Не удалось прочитать файл копии.");
             }catch(Exception e){
                 message=save?L.t("Не удалось сохранить копию."):transfer?L.t("Проверьте пароль и файл копии."):L.t("Не удалось прочитать файл копии.");
             }finally{
                 if(pass!=null)java.util.Arrays.fill(pass,(char)0);
-                if(preview==null)deleteTree(tmp);
+                if(preview==null)BackupArchive.discard(tmp);
             }
             final Plan p=preview;
             final String msg=message;
             final boolean done=restored;
-            Runnable drop=()->Bg.run(()->deleteTree(tmp));
+            Runnable drop=()->Bg.run(()->BackupArchive.discard(tmp));
             a.runOnUiThread(()->{
                 if(a.isFinishing()||a.isDestroyed()){drop.run();return;}
                 wait.dismiss();
@@ -294,27 +264,33 @@ final class Backup {
                     if(done){if(transfer)AiPane.resetAccount();d.setOnDismissListener(x->a.recreate());}
                     return;
                 }
+                if (a.cancelPendingRestore != null) a.cancelPendingRestore.run();
+                a.cancelPendingRestore = drop;
+                Runnable cancelPlan = () -> {
+                    if (a.cancelPendingRestore == drop) {
+                        a.cancelPendingRestore = null;
+                        drop.run();
+                    }
+                };
                 boolean[] chosen={false};
                 boolean ai=p.encrypted!=null||p.old!=null;
                 String restore=L.t("Восстановить"),cancel=L.t("Отмена");
                 android.app.Dialog d=Glass.sheet(a,L.t("Резервная копия"),msg+(ai?"\n"+L.t("Перенос ИИ заменит текущий доступ."):""),
                         ai?new String[]{restore,L.t("Восстановить вместе с ИИ"),cancel}:new String[]{restore,cancel},i->{
+                    if (a.cancelPendingRestore != drop || chosen[0]) return;
                     chosen[0]=true;
                     if(i==0)run(a,uri,tmp,false,p,false,null);
                     else if(ai&&i==1){
                         if(p.encrypted==null)run(a,uri,tmp,false,p,true,null);
-                        else password(a,key->run(a,uri,tmp,false,p,true,key),drop);
-                    }else drop.run();
+                        else password(a, key -> {
+                            if (a.cancelPendingRestore == drop) run(a,uri,tmp,false,p,true,key);
+                            else java.util.Arrays.fill(key, (char)0);
+                        }, cancelPlan);
+                    }else cancelPlan.run();
                 });
-                d.setOnDismissListener(x->{if(!chosen[0])drop.run();});
+                d.setOnDismissListener(x->{if(!chosen[0])cancelPlan.run();});
             });
         });
-    }
-
-    private static void deleteTree(File f) {
-        File[] fs = f.listFiles();
-        if (fs != null) for (File x : fs) deleteTree(x);
-        f.delete();
     }
 
     private Backup() { }

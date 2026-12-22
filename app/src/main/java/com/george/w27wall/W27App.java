@@ -24,6 +24,7 @@ public class W27App extends Application {
         });
         Bg.run(() -> {
             Lib.recover(this);
+            BackupArchive.cleanPreviousRuns(this);
             MediaImport.cleanPreviousRuns(this);
             WallpaperStorage.schedule(this);
         });

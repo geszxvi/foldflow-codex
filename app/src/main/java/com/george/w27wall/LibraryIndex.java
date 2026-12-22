@@ -11,6 +11,9 @@ import java.util.Arrays;
 
 /** All calls serialized by Lib.class. The only commit point is the same-directory rename. */
 final class LibraryIndex {
+    static final String RECEIPT = "library_restore_receipt";
+    private static final String BEFORE = ".before-restore-";
+    private static final String PREPARING = ".restore-preparing";
     private static final String RETIRE = ".retire-";
     private static final String TEMP = "index.json.tmp";
 
@@ -47,6 +50,43 @@ final class LibraryIndex {
             Files.move(tmp.toPath(), index(c).toPath(), StandardCopyOption.ATOMIC_MOVE,
                     StandardCopyOption.REPLACE_EXISTING);
         } finally { tmp.delete(); }
+    }
+
+    // The old index is durable before moving any directories. The same receipt as the
+    // preferences decides on restart whether to retain the new index or roll it back.
+    static File beginRestore(Context c) throws IOException {
+        recoverRestore(c);
+        File root = Lib.root(c);
+        byte[] old = read(c);
+        if (old == null) old = new byte[]{'[', ']'};
+        ImportFiles.checkSpace(root, old.length);
+        File preparing = new File(root, PREPARING);
+        File before = new File(root, BEFORE + java.util.UUID.randomUUID());
+        try {
+            try (FileOutputStream stream = new FileOutputStream(preparing)) {
+                stream.write(old);
+                stream.getFD().sync();
+            }
+            Files.move(preparing.toPath(), before.toPath(), StandardCopyOption.ATOMIC_MOVE);
+            return before;
+        } finally { preparing.delete(); }
+    }
+
+    static void recoverRestore(Context c) throws IOException {
+        File root = Lib.root(c);
+        new File(root, PREPARING).delete();
+        File[] pending = root.listFiles((d, n) -> n.startsWith(BEFORE)
+                && ImportFiles.ownName(n.substring(BEFORE.length())));
+        if (pending == null || pending.length > 1) throw new IOException("Restore state unavailable");
+        if (pending.length == 0) return;
+        File before = pending[0];
+        if (!before.isFile() || Files.isSymbolicLink(before.toPath())) throw new IOException("Restore state");
+        if (before.getName().equals(Store.prefs(c).getString(RECEIPT, null))) {
+            if (!before.delete()) throw new IOException("Pending restore cleanup");
+        } else {
+            Files.move(before.toPath(), index(c).toPath(), StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     // Only retire directories explicitly recorded by this app. Never sweep unknown media.

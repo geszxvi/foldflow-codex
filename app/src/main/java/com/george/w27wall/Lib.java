@@ -131,6 +131,7 @@ final class Lib {
 
     private static List<Item> snapshot(Context c) throws Exception {
         if (cache == null) {
+            LibraryIndex.recoverRestore(c);
             List<Item> parsed = new ArrayList<>();
             committedIndex = readIndex(c, parsed);
             cache = parsed;
@@ -215,10 +216,20 @@ final class Lib {
             if (!validMedia(c, it) || find(items, it.id) != null) return false;
             items.add(it);
         }
-        return saveAll(c, items);
+        return saveAll(c, items, false);
+    }
+
+    static synchronized void rollbackRestore(Context c) throws Exception {
+        cache = null;
+        committedIndex = null;
+        snapshot(c); // recovers the old index before letting a reader access it
     }
 
     private static boolean saveAll(Context c, List<Item> items) {
+        return saveAll(c, items, true);
+    }
+
+    private static boolean saveAll(Context c, List<Item> items, boolean notify) {
         try {
             JSONArray arr = new JSONArray();
             for (Item it : items) {
@@ -247,7 +258,7 @@ final class Lib {
             committedIndex = next;
             cache = verified;
         } catch (Exception failed) { return false; }
-        notifyChanged(c);
+        if (notify) notifyChanged(c);
         return true;
     }
 

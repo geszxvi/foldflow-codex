@@ -331,8 +331,12 @@ public class SettingsActivity extends SettingsPart {
         return super.dispatchTouchEvent(ev);
     }
 
+    // Staged archive awaiting confirmation or a password, never a running restore.
+    Runnable cancelPendingRestore;
+
     @Override
     protected void onDestroy() {
+        if (cancelPendingRestore != null) cancelPendingRestore.run();
         releasePreview();
         cancelUndoOnDestroy();
         if (isFinishing()) MediaImport.drop(pendingImportId);

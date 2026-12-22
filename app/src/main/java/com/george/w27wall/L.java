@@ -417,6 +417,7 @@ final class L {
         m.put("Освобождено ", "Freed ");
         m.put(". Часть файлов осталась.", ". Some files were kept.");
         m.put("Нажмите ещё раз для загрузки", "Tap again to download");
+        m.put("Копия слишком большая. Допустимо до 2 ГиБ распакованных данных, 10 000 записей и 512 МиБ на медиафайл.", "Backup too large. Limits are 2 GiB unpacked, 10,000 entries and 512 MiB per media file.");
         m.put("Считаем место…", "Calculating space…");
         m.put("Очистить кэш", "Clear cache");
         m.put("Обои занимают ", "Wallpapers take ");
