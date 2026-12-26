@@ -193,7 +193,7 @@ public class UnfoldWallpaperService extends WallpaperService {
 
         // GL-поток
         private int mode = M_BLANK;
-        private boolean awaitFrame;
+        private CountDownLatch awaitFrame;
         private float[] crop = {0, 0, 1, 1};
         private float[] stillCrop = {0, 0, 1, 1};
         private Bitmap startBmp, holdBmp;
@@ -386,6 +386,7 @@ public class UnfoldWallpaperService extends WallpaperService {
         @Override
         public void onDestroy() {
             retired = true;
+            firstFrame = new CountDownLatch(0);
             super.onDestroy();
             LIVE.remove(this);
             if (sensors != null) { sensors.unregisterListener(hingeListener); sensors.unregisterListener(tilt); }
@@ -418,11 +419,19 @@ public class UnfoldWallpaperService extends WallpaperService {
                 // какой вариант обоев (цвет текста) стоит на этом экране — помним, даже когда экран выключен
                 prefs.edit().putBoolean(Store.installedKey(s), true).putBoolean("tone_on_" + s, lightVariant()).apply();
             }
-            if (s != null && !s.equals(screen)) {
+            boolean changed = s != null && !s.equals(screen);
+            if (changed) {
                 screen = s;
                 switchChecked = false;
             }
-            runOnGl(() -> { scene.setSize(w, h); render(); });
+            // Уточнение размера поверхности меняет обрезку, но не источник декодера.
+            float[] resized = !changed && slot != null && slot.video() && w > 0 && h > 0
+                    ? Lib.effectiveCrop(slot, (float) w / h) : null;
+            runOnGl(() -> {
+                scene.setSize(w, h);
+                if (resized != null) crop = stillCrop = resized;
+                if (!changed) render();
+            });
             loadItem();
             checkSwitch();
         }
@@ -431,13 +440,13 @@ public class UnfoldWallpaperService extends WallpaperService {
         public void onSurfaceRedrawNeeded(SurfaceHolder holder) {
             super.onSurfaceRedrawNeeded(holder);
             trace("перерисовка");
-            // система покажет поверхность сразу после этого вызова — если кадр ещё готовится (быстрое раскрытие),
-            // ждём его до 400 мс, чтобы не показать пустой (чёрный) экран
+            // Один бюджет на первый доступный кадр и перерисовку поверхности.
             long w0 = SystemClock.uptimeMillis();
-            try { stillLatch.await(400, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) { }
+            try { firstFrame.await(400, TimeUnit.MILLISECONDS); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             long waited = SystemClock.uptimeMillis() - w0;
             if (waited > 300) W27App.ev("обои " + screen + ": ждали кадр " + waited + " мс");
-            runOnGl(this::render);
+            runOnGl(this::render, Math.max(0, 400 - waited));
         }
 
         @Override
@@ -598,13 +607,14 @@ public class UnfoldWallpaperService extends WallpaperService {
             String id = prefs.getString(Store.activeKey(screen), null);
             String lockId = prefs.getString(Store.lockKey(screen), null);
             if (lockId != null && keyguardLocked() && Lib.get(UnfoldWallpaperService.this, lockId) != null) id = lockId;
-            float aspect = width > 0 ? (float) width / height : Store.aspect(UnfoldWallpaperService.this, screen);
+            float aspect = width > 0 && height > 0 ? (float) width / height : Store.aspect(UnfoldWallpaperService.this, screen);
             // Подпись — по самим обоям этого экрана (файл и кадр), а не по «ревизии библиотеки»:
             // раньше любое сохранение любых обоев (даже просто открыть их в приложении) заставляло
             // оба экрана заново готовить свои видео — это и подвешивало приложение.
             Lib.Item it = Lib.get(UnfoldWallpaperService.this, id);
             Lib.Slot sl = it == null ? null : it.slot(screen);
-            String sig = id + "|" + (sl == null ? "-" : sl.src + java.util.Arrays.toString(sl.crop)) + "|" + Math.round(aspect * 100)
+            String sig = screen + "|" + id + "|" + (sl == null ? "-" : sl.src + java.util.Arrays.toString(sl.crop))
+                    + "|" + (sl != null && sl.video() ? "video" : Math.round(aspect * 100))
                     + "|" + prefs.getString(Store.KEY_HOLD, "end");
             if (sig.equals(loadedSig)) return;
             loadedSig = sig;
@@ -620,11 +630,9 @@ public class UnfoldWallpaperService extends WallpaperService {
                     && slot.video() && !prefs.getBoolean(Store.TEST_PHONE, false);
             quick = pairInner && !prefs.getBoolean(PairLaunch.ORIGINAL, false);
             refreshCut = false;
-            if (pairInner) gl.post(() -> {
-                loadedStill = null;
-                if (mode == M_VIDEO) mode = M_STILL;
-                awaitFrame = false;
-            });
+            CountDownLatch ready = new CountDownLatch(item == null ? 0 : 1);
+            firstFrame.countDown();
+            firstFrame = ready;
             // живая сцена — только на тех экранах, где она есть; на остальных обычная картинка из её кадров
             liveScene = item != null && item.scene != null && !item.scene.isEmpty()
                     && LiveScenes.onScreen(item.scene, !Store.COVER.equals(screen)) ? item.scene : null;
@@ -648,50 +656,47 @@ public class UnfoldWallpaperService extends WallpaperService {
                 long hingeAt = prefs.getLong(Store.INNER.equals(screen) ? "unfold_at" : "fold_at", 0);
                 boolean wantStart = pendingPlay || SystemClock.elapsedRealtime() - hingeAt < 4000
                         || (quick && Store.COVER.equals(prefs.getString(Store.KEY_LAST_VISIBLE, null)));
-                int gen = ++stillGen;
-                CountDownLatch ready = new CountDownLatch(1);
-                stillLatch.countDown();
-                stillLatch = ready;
+                gl.post(() -> {
+                    recycleStills();
+                    awaitFrame = null;
+                    mode = M_STILL;
+                    stillIsStart = wantStart;
+                    crop = stillCrop = c;
+                });
                 // Картинки декодируются в отдельном потоке (общий кэш на все экземпляры обоев),
                 // а GL-поток только загружает готовое — он не занят по секунде и главный поток его не ждёт
                 decoder().execute(() -> {
                     // Сначала тот кадр, который нужен прямо сейчас (при раскрытии — первый кадр анимации),
                     // и сразу на экран; второй — следом. Раньше экран ждал оба и успевал показать чёрное.
                     File first = wantStart ? start : hold;
+                    if (ready != firstFrame) return;
                     Bitmap fb = cachedDecode(first, 2600);
                     gl.post(() -> {
-                        if (gen != stillGen) { ready.countDown(); return; }
-                        crop = c;
-                        stillCrop = c;
+                        if (ready != firstFrame) return;
                         if (wantStart) startBmp = fb; else holdBmp = fb;
-                        if (mode != M_VIDEO && !awaitFrame && fb != null) {
-                            awaitFrame = false;
-                            scene.setStill(fb);
-                            loadedStill = fb;
-                            stillIsStart = wantStart;
-                            mode = M_STILL;
-                            render();
+                        if (mode != M_VIDEO && stillIsStart == wantStart && fb != null) {
+                            drawStill(fb);
+                            ready.countDown();
                         }
-                        ready.countDown();
                     });
+                    if (ready != firstFrame) return;
                     Bitmap sb = wantStart ? fb : cachedDecode(start, 2600), hb = wantStart ? cachedDecode(hold, 2600) : fb;
                     gl.post(() -> {
-                        if (gen != stillGen) return;
+                        if (ready != firstFrame) return;
                         startBmp = sb;
                         holdBmp = hb;
+                        if (mode != M_VIDEO) {
+                            Bitmap b = stillIsStart ? sb : hb;
+                            if (b == null) b = stillIsStart ? hb : sb;
+                            drawStill(b);
+                            ready.countDown();
+                        }
                         updateColors(holdBmp);
-                        // Кадры пришли из фона — если видео уже пошло, не перебиваем его (иначе экран «мигал»
-                        // при разблокировке: картинка вклинивалась поверх играющей анимации)
-                        if (mode != M_VIDEO && !awaitFrame) showStill(pendingPlay || wantStart);
                     });
                 });
                 // превью-экземпляры (в выборе обоев) готовят видео, только когда их видно — декодеров на всех не хватает
                 if (!isPreview() || visible) prepareVideo(Lib.source(UnfoldWallpaperService.this, item, slot));
             } else {
-                int gen = ++stillGen;
-                CountDownLatch ready = new CountDownLatch(1);
-                stillLatch.countDown();
-                stillLatch = ready;
                 File src = Lib.source(UnfoldWallpaperService.this, fItem, fSlot);
                 String key = src.getPath() + "|" + java.util.Arrays.toString(c) + "|" + Math.max(width, 1080) + "x" + Math.max(height, 1080);
                 decoder().execute(() -> {
@@ -703,7 +708,7 @@ public class UnfoldWallpaperService extends WallpaperService {
                     }
                     Bitmap fb = got;
                     gl.post(() -> {
-                    if (gen != stillGen) { ready.countDown(); return; }
+                    if (ready != firstFrame) return;
                     holdBmp = fb;
                     stillCrop = new float[]{0, 0, 1, 1};
                     updateColors(holdBmp);
@@ -723,9 +728,8 @@ public class UnfoldWallpaperService extends WallpaperService {
             }
         }
 
-        private int stillGen;
-        /** Открывается, когда кадр обоев готов: первую отрисовку новой поверхности ждём до него — без чёрного кадра. */
-        private volatile CountDownLatch stillLatch = new CountDownLatch(0);
+        /** Отдельный сигнал для каждой загрузки. Кадр может прийти как из JPEG, так и из видео. */
+        private volatile CountDownLatch firstFrame = new CountDownLatch(0);
 
         /**
          * Плеер создаётся, готовится и освобождается в отдельном общем потоке «w27-media», строго по очереди.
@@ -799,6 +803,11 @@ public class UnfoldWallpaperService extends WallpaperService {
                 recoverPlayer("тайм-аут подготовки");
         };
 
+        private void watchPreparation() {
+            if (pendingPlay && visible && !displayOff && !main.hasCallbacks(prepareCheck))
+                main.postDelayed(prepareCheck, 2300);
+        }
+
         private void recoverPlayer(String why) {
             if (retired || item == null || slot == null || !slot.video()) return;
             boolean requested = pendingPlay || expectingVideo;
@@ -810,7 +819,7 @@ public class UnfoldWallpaperService extends WallpaperService {
             pendingPlay = false;
             if (!requested || !canRecover() || ++recoveries > 2) {
                 if (requested && !visible && !displayOff) pendingPlay = true;
-                gl.post(() -> { awaitFrame = false; showStill(false); });
+                gl.post(() -> showStill(false));
                 return;
             }
             if (file == null) file = Lib.source(UnfoldWallpaperService.this, item, slot);
@@ -839,7 +848,8 @@ public class UnfoldWallpaperService extends WallpaperService {
                 reverseMode = reverse;
                 watchVideo();
                 lastPlayAt = SystemClock.elapsedRealtime();
-                gl.post(() -> awaitFrame = true);
+                CountDownLatch ready = firstFrame;
+                gl.post(() -> awaitFrame = ready);
                 worker.post(() -> {
                     if (gen == latestGen.get()) video.start(source, videoSurface, speed, half);
                     else video.close();
@@ -864,6 +874,7 @@ public class UnfoldWallpaperService extends WallpaperService {
             if (retired || backup != null) return;
             videoFile = f;
             preparing = true;
+            watchPreparation();
             String candidate = quick && !reverseMode ? item.origin : null;
             long begin = SystemClock.elapsedRealtime();
             int gen = ++playerGen;
@@ -885,7 +896,8 @@ public class UnfoldWallpaperService extends WallpaperService {
                     boolean optimizedFile = candidate != null && PairLaunch.open(
                             UnfoldWallpaperService.this, m, candidate, f);
                     if (!optimizedFile) m.setDataSource(f.getAbsolutePath());
-                    if (surf != null) m.setSurface(surf);
+                    if (surf == null || !surf.isValid()) throw new IllegalStateException("surface");
+                    m.setSurface(surf);
                     m.setVolume(0f, 0f);
                     m.setLooping(false);
                     m.setOnPreparedListener(x -> main.post(() -> {
@@ -1038,7 +1050,7 @@ public class UnfoldWallpaperService extends WallpaperService {
                 if (player == null && !preparing)
                     prepareVideo(Lib.source(UnfoldWallpaperService.this, item, slot));
                 if (player == null || !prepared) {
-                    if (!main.hasCallbacks(prepareCheck)) main.postDelayed(prepareCheck, 2300);
+                    watchPreparation();
                     return;
                 }
                 pendingPlay = false;
@@ -1056,7 +1068,8 @@ public class UnfoldWallpaperService extends WallpaperService {
                 physicalAt = 0;
                 int fOffset = offset;
                 boolean rev = reverseMode;
-                gl.post(() -> { if (fOffset == 0) showStill(!rev); awaitFrame = true; });
+                CountDownLatch frame = firstFrame;
+                gl.post(() -> { if (fOffset == 0) showStill(!rev); awaitFrame = frame; });
                 lastPlayAt = SystemClock.elapsedRealtime();
                 try {
                     boolean ready = quick && atStart && offset == 0;
@@ -1111,7 +1124,7 @@ public class UnfoldWallpaperService extends WallpaperService {
             if (backup != null) {
                 releasePlayer();
                 reverseMode = false;
-                gl.post(() -> { awaitFrame = false; showStill(false); });
+                gl.post(() -> showStill(false));
                 return;
             }
             finishSample();
@@ -1140,14 +1153,17 @@ public class UnfoldWallpaperService extends WallpaperService {
 
         /** Неподвижный кадр: начало анимации (start=true) или кадр остановки. */
         private void showStill(boolean start) {
-            Bitmap b = start ? startBmp : holdBmp;
-            if (b == null) return;
-            awaitFrame = false;
-            if (start && mode == M_STILL && stillIsStart && loadedStill == b && scene.hasStill()) return;
+            awaitFrame = null;
+            stillIsStart = start;
+            drawStill(start ? startBmp : holdBmp);
+        }
+
+        // Поздний JPEG может закрыть паузу до первого кадра, не отменяя ожидание видео.
+        private void drawStill(Bitmap b) {
+            if (b == null || (mode == M_STILL && loadedStill == b && scene.hasStill())) return;
             scene.setStill(b);
             loadedStill = b;
             mode = M_STILL;
-            stillIsStart = start;
             render();
         }
         private Bitmap loadedStill;
@@ -1204,17 +1220,23 @@ public class UnfoldWallpaperService extends WallpaperService {
 
         @Override
         public void onFrameAvailable(SurfaceTexture st) {
-            scene.latchVideo();
+            if (!scene.latchVideo()) return;
+            if (awaitFrame != null) {
+                if (awaitFrame != firstFrame || !expectingVideo) return;
+                mode = M_VIDEO;
+            }
+            if (mode != M_VIDEO) return;
             frameAt = SystemClock.uptimeMillis();
             videoAt = frameAt;
             delivered++;
-            if (awaitFrame) { awaitFrame = false; mode = M_VIDEO; }
-            if (mode == M_VIDEO) {
-                applyFx();
-                scene.drawVideo(crop, 1f, 1f);
-                PairLaunch.Sample s = sample;
-                if (s != null && glVisible && scene.hasWindow()) s.frame();
+            applyFx();
+            scene.drawVideo(crop, 1f, 1f);
+            if (awaitFrame != null) {
+                awaitFrame.countDown();
+                awaitFrame = null;
             }
+            PairLaunch.Sample s = sample;
+            if (s != null && glVisible && scene.hasWindow()) s.frame();
         }
 
         /** Живая сцена в покое: медленно дышит (24 кадра в секунду), пока экран виден. В режиме энергосбережения — стоит. */

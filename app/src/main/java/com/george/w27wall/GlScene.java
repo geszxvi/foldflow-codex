@@ -274,11 +274,12 @@ final class GlScene {
     boolean hasStill() { return hasStill; }
 
     /** Забрать свежий кадр видео (вызывать на каждый onFrameAvailable). */
-    void latchVideo() {
+    boolean latchVideo() {
         try {
             videoTexture.updateTexImage();
             videoTexture.getTransformMatrix(stMatrix);
-        } catch (Throwable ignored) { }
+            return true;
+        } catch (RuntimeException ignored) { return false; }
     }
 
     void drawStill(float[] crop, float scale, float alpha) {
