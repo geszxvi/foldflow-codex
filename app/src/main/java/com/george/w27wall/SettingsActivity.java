@@ -34,11 +34,8 @@ public class SettingsActivity extends SettingsPart {
         super.onCreate(savedInstanceState);
         prefs = new FxPrefs(Store.prefs(this), () -> "settings".equals(tab)&&"effects".equals(sub)&&effectFocus!=null?effectFocus:here);     // эффекты — свои для экрана, если так настроено
         lastDpi = getResources().getConfiguration().densityDpi;
-        if (!isInMultiWindowMode()) {                       // настоящие пропорции — сразу, ещё до первой страницы
-            Rect wb = getWindowManager().getCurrentWindowMetrics().getBounds();
-            Store.rememberAspect(this, wb.width(), wb.height());
-        }
         Store.primeAspects(this);
+        here = currentScreen(getWindowManager().getCurrentWindowMetrics().getBounds());
         if (prefs.contains("sync")) prefs.edit().remove("sync").apply();   // настройка убрана
         if (prefs.contains("colors_test")) prefs.edit().remove("colors_test").apply();   // проверка убрана
         if (!prefs.getBoolean("origin_keys", false)) {     // отпечатки для уже сохранённых обоев — чтобы и их не дублировать
@@ -165,6 +162,13 @@ public class SettingsActivity extends SettingsPart {
 
     private int lastDpi;
 
+    private String currentScreen(Rect bounds) {
+        boolean split = isInMultiWindowMode();
+        String screen = Store.rememberScreen(this, getDisplay(), split ? 0 : bounds.width(), split ? 0 : bounds.height());
+        if (screen != null) return screen;
+        return here != null ? here : Store.COVER;
+    }
+
     /**
      * Сложили или раскрыли телефон: экран не пересоздаётся, а перестраивается под новый размер —
      * вкладка, прокрутка и открытые окна сохраняются.
@@ -175,11 +179,9 @@ public class SettingsActivity extends SettingsPart {
         W27App.ev("смена экрана приложения: " + nc.screenWidthDp + "×" + nc.screenHeightDp + " dp");
         if (lastDpi != 0 && nc.densityDpi != lastDpi) { recreate(); return; }   // другая плотность — проще пересоздать
         lastDpi = nc.densityDpi;
-        String byDisplay = Store.screenFor(getDisplay());
         Rect b = getWindowManager().getCurrentWindowMetrics().getBounds();
         String was = here;
-        here = byDisplay != null ? byDisplay : Store.screenFor(b.width(), b.height());
-        if (!isInMultiWindowMode()) Store.rememberAspect(this, b.width(), b.height());
+        here = currentScreen(b);
         Store.log(this, "экран сменился: " + was + " → " + here + " · " + b.width() + "×" + b.height());
         // «Закройте/раскройте телефон» — уже сделано: подсказка больше не нужна
         if (!here.equals(was) && foldSheet != null) { try { foldSheet.dismiss(); } catch (Throwable ignored) { } foldSheet = null; }
@@ -202,12 +204,8 @@ public class SettingsActivity extends SettingsPart {
         pf.addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
         try { registerReceiver(powerWatch, pf, android.content.Context.RECEIVER_NOT_EXPORTED); } catch (Throwable ignored) { }
         if (fxPaints != null) for (Runnable r : fxPaints) r.run();
-        // Экран определяем по самому дисплею, а не по окну: в режиме «два приложения» окно узкое,
-        // и раньше приложение путало внутренний экран с внешним
-        String byDisplay = Store.screenFor(getDisplay());
         Rect b = getWindowManager().getCurrentWindowMetrics().getBounds();
-        here = byDisplay != null ? byDisplay : Store.screenFor(b.width(), b.height());
-        if (!isInMultiWindowMode()) Store.rememberAspect(this, b.width(), b.height());
+        here = currentScreen(b);
         dropBuiltin();
         // Возврат на тот же экран без изменений (например, «Назад» из обоев) — страницу не пересобираем:
         // раньше каждая пересборка заново создавала все превью, плеер подборки дня и сферы

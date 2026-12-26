@@ -176,7 +176,7 @@ final class Store {
             if (c.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_SENSOR_HINGE_ANGLE)) return true;
             android.hardware.SensorManager sm = c.getSystemService(android.hardware.SensorManager.class);
             return sm != null && sm.getDefaultSensor(android.hardware.Sensor.TYPE_HINGE_ANGLE) != null;
-        } catch (Throwable e) { return true; }
+        } catch (RuntimeException unavailable) { return false; }
     }
 
     // тонировка обоев: 0..100, 50 — без изменений
@@ -222,42 +222,62 @@ final class Store {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    /** Экран по размерам: почти квадратный — внутренний. */
-    static String screenFor(int w, int h) {
+    // shortcut: the ratio distinguishes book-style panels only, until a device exposes their roles.
+    static String screenFor(boolean fold, int w, int h) {
+        if (!fold) return COVER;
         if (w <= 0 || h <= 0) return null;
         return (float) Math.min(w, h) / Math.max(w, h) > 0.6f ? INNER : COVER;
     }
 
-    static String screenFor(Display d) {
-        if (d == null) return null;
-        Point p = new Point();
-        d.getRealSize(p);
-        return screenFor(p.x, p.y);
+    private static Point displaySize(Display display) {
+        Point size = new Point();
+        if (display != null && display.isValid()) {
+            try {
+                Display.Mode mode = display.getMode();
+                if (mode != null) size.set(mode.getPhysicalWidth(), mode.getPhysicalHeight());
+                if (size.x <= 0 || size.y <= 0) display.getRealSize(size);
+            } catch (RuntimeException unavailable) { size.set(0, 0); }
+        }
+        return size;
     }
 
-    static void rememberAspect(Context c, int w, int h) {
-        String s = screenFor(w, h);
-        if (s == null) return;
-        float v = (float) Math.min(w, h) / Math.max(w, h);
-        if (Math.abs(prefs(c).getFloat(aspectKey(s), -1f) - v) > 0.0001f) prefs(c).edit().putFloat(aspectKey(s), v).apply();   // пишем, только если изменилось
+    static String screenFor(Context c, Display display) {
+        Point size = displaySize(display);
+        return screenFor(foldable(c), size.x, size.y);
+    }
+
+    // Only use window/surface dimensions when the display has no usable size.
+    static String rememberScreen(Context c, Display display, int fallbackW, int fallbackH) {
+        Point size = displaySize(display);
+        if (size.x <= 0 || size.y <= 0) size.set(fallbackW, fallbackH);
+        String screen = screenFor(foldable(c), size.x, size.y);
+        if (size.x > 0 && size.y > 0 && !prefs(c).getBoolean(TEST_PHONE, false)) {
+            float aspect = (float) Math.min(size.x, size.y) / Math.max(size.x, size.y);
+            String key = aspectKey(screen);
+            if (Math.abs(prefs(c).getFloat(key, -1f) - aspect) > 0.0001f)
+                prefs(c).edit().putFloat(key, aspect).apply();
+        }
+        return screen;
     }
 
     /**
      * Первый запуск: узнать пропорции экранов сразу у системы, не дожидаясь, пока пользователь откроет каждый.
-     * Пишем только то, чего ещё нет — замер по настоящему окну потом всё равно точнее и перезапишет.
+     * Пишем только то, чего ещё нет — текущий дисплей уточнит значение при открытии.
      * Внешние и «презентационные» дисплеи (DeX, трансляция) пропускаем.
      */
     static void primeAspects(Context c) {
+        if (prefs(c).getBoolean(TEST_PHONE, false)) return;
+        boolean fold = foldable(c);
         try {
             android.hardware.display.DisplayManager dm = c.getSystemService(android.hardware.display.DisplayManager.class);
             if (dm == null) return;
             SharedPreferences p = prefs(c);
             for (Display d : dm.getDisplays()) {
                 if ((d.getFlags() & (Display.FLAG_PRESENTATION | Display.FLAG_PRIVATE)) != 0) continue;
-                Display.Mode m = d.getMode();
-                int w = m.getPhysicalWidth(), h = m.getPhysicalHeight();
+                Point size = displaySize(d);
+                int w = size.x, h = size.y;
                 if (Math.min(w, h) < 600) continue;
-                String s = screenFor(w, h);
+                String s = screenFor(fold, w, h);
                 if (s == null || p.contains(aspectKey(s))) continue;
                 p.edit().putFloat(aspectKey(s), (float) Math.min(w, h) / Math.max(w, h)).apply();
                 log(c, "пропорции экрана " + s + " из системы: " + w + "×" + h);

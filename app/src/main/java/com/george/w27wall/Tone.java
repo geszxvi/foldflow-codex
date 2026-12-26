@@ -81,7 +81,7 @@ final class Tone {
         Context c = a.getApplicationContext();
         Bg.run(() -> {
             boolean light = true, any = false;
-            String[] scr = Store.foldable(c) ? new String[]{Store.COVER, Store.INNER} : new String[]{Store.screenFor(a.getWindowManager().getDefaultDisplay())};
+            String[] scr = Store.foldable(c) ? new String[]{Store.COVER, Store.INNER} : new String[]{Store.COVER};
             for (String s : scr) {
                 Boolean l = light(c, s);
                 if (l == null) continue;
@@ -92,7 +92,7 @@ final class Tone {
             boolean want = light;
             Store.prefs(c).edit().putBoolean(KEY, want).apply();
             a.runOnUiThread(() -> {
-                Boolean now = lightOn(c, Store.screenFor(a.getDisplay()));
+                Boolean now = lightOn(c, Store.screenFor(c, a.getDisplay()));
                 if (now == null || now == want || a.isFinishing()) return;
                 Store.log(c, "цвет текста: нужны " + (want ? "светлые" : "тёмные") + " обои — предлагаю переключить");
                 Glass.sheet(a, want ? L.t("Светлые обои") : L.t("Тёмные обои"),

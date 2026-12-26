@@ -203,7 +203,7 @@ public class ApplyActivity extends Activity {
         int gap = Glass.dp(this, 14);
         float ac = Store.aspect(this, Store.COVER), ai = Store.aspect(this, Store.INNER);
         boolean single = !Store.foldable(this);
-        String hereS = Store.screenFor(getDisplay());
+        String hereS = Store.screenFor(this, getDisplay());
         int only = Store.INNER.equals(hereS) ? 1 : 0;
         if (single) { on[0] = only == 0; on[1] = only == 1; }
         int reserve = Glass.dp(this, 90)                                   // системные панели

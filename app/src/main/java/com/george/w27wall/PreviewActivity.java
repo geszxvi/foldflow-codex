@@ -35,7 +35,7 @@ public class PreviewActivity extends Activity {
         boolean inner=innerUrl!=null||item!=null&&item.inner!=null;
         if(!cover&&!inner){finish();return;}
         String role=state==null?data.getStringExtra("screen"):state.getString("screen");
-        if(role==null)role=Store.foldable(this)?Store.screenFor(getDisplay()):Store.COVER;
+        if(role==null)role=Store.screenFor(this, getDisplay());
         if(!inner)role=Store.COVER;
         if(!cover)role=Store.INNER;
         openPair=state==null&&data.getBooleanExtra("sequence",false)&&Store.foldable(this)&&cover&&inner;

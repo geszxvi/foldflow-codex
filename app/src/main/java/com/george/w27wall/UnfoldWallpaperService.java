@@ -317,9 +317,14 @@ public class UnfoldWallpaperService extends WallpaperService {
             }
 
             // Экран известен ещё до появления поверхности — начинаем готовить видео сразу
-            try { screen = Store.screenFor(getDisplayContext().getDisplay()); } catch (Throwable ignored) { }
+            screen = Store.screenFor(UnfoldWallpaperService.this, engineDisplay());
             log(L.t("обои запущены на ") + screen + (isPreview() ? L.t(" (превью)") : ""));
             loadItem();
+        }
+
+        private android.view.Display engineDisplay() {
+            try { return getDisplayContext().getDisplay(); }
+            catch (RuntimeException unavailable) { return null; }
         }
 
         private final android.hardware.SensorEventListener hingeListener = new android.hardware.SensorEventListener() {
@@ -407,8 +412,7 @@ public class UnfoldWallpaperService extends WallpaperService {
             trace("поверхность " + w + "×" + h);
             width = w;
             height = h;
-            Store.rememberAspect(UnfoldWallpaperService.this, w, h);
-            String s = Store.screenFor(w, h);
+            String s = Store.rememberScreen(UnfoldWallpaperService.this, engineDisplay(), w, h);
             if (!isPreview() && s != null) {
                 LIVE.put(this, s);
                 // какой вариант обоев (цвет текста) стоит на этом экране — помним, даже когда экран выключен
