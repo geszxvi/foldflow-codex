@@ -508,7 +508,8 @@ final class CatalogPane extends FrameLayout {
         LinearLayout wrap=new LinearLayout(a);
         wrap.setOrientation(LinearLayout.VERTICAL);
         body.addView(wrap,lp(14));
-        java.util.function.Consumer<List<Collection.Pair>> layout=list->{
+        java.util.function.Consumer<List<Collection.Pair>> layout=allPairs->{
+            List<Collection.Pair> list=Collection.cards(allPairs);
             if(ticket!=gen||a.isFinishing()||a.isDestroyed())return;
             if(wrap.getChildCount()>0 && !anchorViews.isEmpty())rememberPosition();
             wrap.removeAllViews();anchorViews.clear();
@@ -525,7 +526,8 @@ final class CatalogPane extends FrameLayout {
             java.util.Set<String> known=new java.util.HashSet<>();
             for(Lib.Item it:Lib.all(a)) if(it.kept||it.ready)known.add(it.origin);
             List<Collection.Pair> suggested=new ArrayList<>();
-            for(Collection.Pair p:list)if(!latest.contains(p)&&!known.contains(Collection.origin(a,p)))suggested.add(p);
+            for(Collection.Pair p:list)if(!latest.contains(p)&&!known.contains(Collection.origin(a,p))
+                    && p.colors.stream().noneMatch(v -> known.contains(Collection.origin(a,v))))suggested.add(p);
             if(!suggested.isEmpty()){
                 java.util.Collections.rotate(suggested,java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR));
                 showcaseGroup(wrap,L.t("Рекомендуемое"),suggested.subList(0,Math.min(3,suggested.size())),owner);

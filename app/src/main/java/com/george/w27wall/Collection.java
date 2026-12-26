@@ -19,6 +19,36 @@ final class Collection {
         long coverBytes, innerBytes, phoneBytes;
         int order;
         String scene = "";
+        String group = "", title = "", color = "";
+        int swatch;
+        List<Pair> colors = java.util.Collections.emptyList();
+
+        String cardTitle() {
+            if (!colors.isEmpty()) return title;
+            return work.equals("smoke") ? name + " · " + L.t("Серый") : name;
+        }
+
+        Pair selected(Context c) {
+            if (colors.isEmpty()) return this;
+            String saved = Store.prefs(c).getString("collection_color_" + group, "");
+            for (Pair p : colors) if (p.work.equals(saved)) return p;
+            return colors.get(0);
+        }
+
+        boolean matches(String query) {
+            java.util.Locale root = java.util.Locale.ROOT;
+            if (cardTitle().toLowerCase(root).contains(query)) return true;
+            for (Pair p : colors)
+                if (p.name.toLowerCase(root).contains(query) || p.color.toLowerCase(root).contains(query)) return true;
+            return false;
+        }
+    }
+
+    // Only collapse cards in the UI. Library, update and format lookups need every work.
+    static List<Pair> cards(List<Pair> all) {
+        List<Pair> result = new ArrayList<>();
+        for (Pair p : all) if (p.colors.isEmpty() || p.colors.get(0) == p) result.add(p);
+        return result;
     }
 
     private static volatile CollectionManifest current;

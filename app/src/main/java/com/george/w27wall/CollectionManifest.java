@@ -100,6 +100,27 @@ final class CollectionManifest {
         return m;
     }
 
+    private static void color(Collection.Pair p, JSONObject row) throws Exception {
+        if (row.has("color")) {
+            JSONObject color = row.getJSONObject("color");
+            p.group = id(color, "group");
+            String title = text(color, "title"), en = text(color, "title_en");
+            String label = text(color, "label"), enLabel = text(color, "label_en");
+            String hex = text(color, "hex");
+            require(hex.matches("#[0-9a-fA-F]{6}"));
+            p.title = L.russian() ? title : en;
+            p.color = L.russian() ? label : enLabel;
+            p.swatch = android.graphics.Color.parseColor(hex);
+        } else if (p.work.equals("plume_red") || p.work.equals("plume_blue")) {
+            // Collections 30 and 31 predate color metadata. Preserve both original works.
+            boolean red = p.work.equals("plume_red");
+            p.group = "plume";
+            p.title = L.t("Дым");
+            p.color = L.t(red ? "Красный" : "Синий");
+            p.swatch = red ? 0xFFE14539 : 0xFF427AFF;
+        }
+    }
+
     CollectionManifest(byte[] data) throws Exception {
         JSONObject root = root(data);
         require(number(root, "schema") == 2);
@@ -144,6 +165,7 @@ final class CollectionManifest {
                 p.innerBytes = p.inner.bytes;
                 require(number(o,"cover_bytes") == p.coverBytes && number(o,"inner_bytes") == p.innerBytes);
                 if (!live) {
+                    color(p, o);
                     p.phone = file(files, o, "phone", false);
                     p.phoneThumb = file(files, o, "phone_thumb", true);
                     p.phoneBytes = p.phone.bytes;
@@ -160,6 +182,18 @@ final class CollectionManifest {
         require(!list.isEmpty() && referenced.size() == files.length());
         referenced.clear();
         Collection.pin(list);
+        Map<String,List<Collection.Pair>> groups = new HashMap<>();
+        for (Collection.Pair p : list) if (!p.group.isEmpty())
+            groups.computeIfAbsent(p.group, k -> new ArrayList<>()).add(p);
+        for (List<Collection.Pair> group : groups.values()) {
+            if (group.size() < 2) continue;
+            Set<Integer> swatches = new HashSet<>();
+            List<Collection.Pair> options = Collections.unmodifiableList(group);
+            for (Collection.Pair p : group) {
+                require(swatches.add(p.swatch));
+                p.colors = options;
+            }
+        }
         pairs = Collections.unmodifiableList(list);
     }
 

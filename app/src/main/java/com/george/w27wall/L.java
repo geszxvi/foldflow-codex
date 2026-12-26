@@ -380,6 +380,8 @@ final class L {
         m.put("Выбор редакции", "Editor's choice");
         m.put("Категория", "Category");
         m.put("Цвет", "Color");
+        m.put("Дым", "Smoke");
+        m.put("Выберите цвет", "Choose a color");
         m.put("Съёмка", "Footage");
         m.put("Анимация", "Animation");
         m.put("Вертикальных видео на Pixabay немного — лента подгружается дольше", "There are few portrait videos on Pixabay — the feed loads slower");

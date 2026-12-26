@@ -330,18 +330,19 @@ abstract class DiscoverPart extends ScreensPart {
         Glass.press(pv);
         if(kind==0){
             LibraryPart host=(LibraryPart)this;
-            java.util.function.Consumer<java.util.List<Collection.Pair>> show=list->{
+            java.util.function.Consumer<java.util.List<Collection.Pair>> show=allPairs->{
+                java.util.List<Collection.Pair> list=Collection.cards(allPairs);
                 if(isDestroyed()||isFinishing())return;
                 if(list.isEmpty()){name.setText(Net.online(this)?L.t("Не удалось загрузить"):Net.offlineText());return;}
-                Collection.Pair p=list.get(Math.floorMod(today+shift,list.size()));
+                Collection.Pair p=list.get(Math.floorMod(today+shift,list.size())).selected(this);
                 boolean solo=Collection.portrait(this,p);
                 name.setVisibility(View.GONE);badge.setVisibility(View.VISIBLE);
-                badge.setText(p.name);badge.setSingleLine(true);badge.setMaxWidth(pw-dp(24));
+                badge.setText(p.cardTitle());badge.setSingleLine(true);badge.setMaxWidth(pw-dp(24));
                 badge.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 Thumbs.collection(this,solo&&p.phoneThumb!=null?p.phoneThumb:p.thumb,img,pw);
                 if(!solo)img.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
                 DownloadRing.add(pv,p);
-                pv.setContentDescription(p.name);pv.setOnClickListener(v->host.openCollection(p));
+                pv.setContentDescription(p.cardTitle());pv.setOnClickListener(v->host.pickCollection(p));
             };
             java.util.List<Collection.Pair> known=Collection.cached(this);
             if(!known.isEmpty())show.accept(known);

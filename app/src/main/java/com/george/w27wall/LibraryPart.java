@@ -513,20 +513,56 @@ abstract class LibraryPart extends DiscoverPart {
         return collectionCell(p,tileH,false);
     }
 
+    private String pairStatus(Collection.Pair p, boolean choosing) {
+        boolean phone=Collection.portrait(this,p);
+        long bytes=phone?p.phoneBytes:p.coverBytes+p.innerBytes;
+        String origin=Collection.origin(this,p);
+        String label=bytes>0?mb(bytes):"";
+        String size=label;
+        if(choosing && !label.isEmpty())label=L.t("Скачать")+" · "+label;
+        for(Lib.Item x:cardItems()) {
+            if(origin.equals(x.origin) && (x.kept||x.ready)){
+                label=x.ready?L.t("Готово к просмотру"):L.t("Сохранено"); break;
+            }
+            if(x.kept && Collection.sameWork(p,x) && !Collection.otherVariant(this,x))
+                label=L.t("Обновить")+" · "+size;
+        }
+        if(failedDownloads.contains(p.id))label=L.t("Повторить");
+        return label;
+    }
+
     View collectionCell(Collection.Pair p, int tileH, boolean compact) {
+        if(p.colors.isEmpty())return pairCell(p,tileH,compact);
+        FrameLayout host=new FrameLayout(this);
+        Runnable bind=()->{
+            Collection.Pair selected=p.selected(this);
+            if(host.getChildCount()>0 && host.getChildAt(0).getTag()==selected)return;
+            host.removeAllViews();
+            View cell=pairCell(selected,tileH,compact);
+            cell.setTag(selected);
+            host.addView(cell,new FrameLayout.LayoutParams(-1,-2));
+        };
+        bind.run();
+        host.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+            public void onViewAttachedToWindow(View v){cardInfo.put(v,bind);bind.run();}
+            public void onViewDetachedFromWindow(View v){cardInfo.remove(v);}
+        });
+        return host;
+    }
+
+    private View pairCell(Collection.Pair p,int tileH,boolean compact) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
         CollectionFiles.Media th = !Store.foldable(this) && p.phoneThumb != null ? p.phoneThumb : p.thumb;
-        FrameLayout t = webTile(null, null, tileH, () -> openCollection(p));
+        FrameLayout t = webTile(null, null, tileH, () -> pickCollection(p));
         Thumbs.collection(this, th, (android.widget.ImageView)t.getChildAt(0), Math.max(1, sectionInnerW() / 2));
-        t.setContentDescription(p.name);
+        t.setContentDescription(p.colors.isEmpty()?p.cardTitle():p.name+" · "+L.t("Выберите цвет"));
+        if(!p.colors.isEmpty()) ColorPicker.badge(this,t,p);
         t.setTag("work:"+p.id);
-        boolean phone=Collection.portrait(this,p);
-        long bytes=phone?p.phoneBytes:p.coverBytes+p.innerBytes;
-        if(!phone)((android.widget.ImageView)t.getChildAt(0)).setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        if(!Collection.portrait(this,p))((ImageView)t.getChildAt(0)).setScaleType(ImageView.ScaleType.FIT_CENTER);
         DownloadRing.add(t, p);
         cell.addView(t, new LinearLayout.LayoutParams(-1, tileH));
-        TextView nm = Glass.text(this, p.name, 13, Glass.TEXT_2, false);
+        TextView nm = Glass.text(this, p.cardTitle(), 13, Glass.TEXT_2, false);
         nm.setSingleLine(true);
         nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
         nm.setPadding(dp(4), dp(8), dp(4), 0);
@@ -536,16 +572,7 @@ abstract class LibraryPart extends DiscoverPart {
         info.setPadding(dp(4),dp(1),0,0);
         info.setSingleLine(true);
         Runnable status=()->{
-            String origin=Collection.origin(this,p);
-            String label=bytes>0?mb(bytes):"";
-            for(Lib.Item x:cardItems()) {
-                if(origin.equals(x.origin) && (x.kept||x.ready)){
-                    label=x.ready?L.t("Готово к просмотру"):L.t("Сохранено"); break;
-                }
-                if(x.kept && Collection.sameWork(p,x) && !Collection.otherVariant(this,x))
-                    label=L.t("Обновить")+" · "+label;
-            }
-            if(failedDownloads.contains(p.id))label=L.t("Повторить");
+            String label=pairStatus(p,false);
             info.setText(label);
             info.setVisibility(label.isEmpty()?View.GONE:View.VISIBLE);
         };
@@ -644,9 +671,10 @@ abstract class LibraryPart extends DiscoverPart {
         grid.setAdapter(adapter);
         Runnable render=()->{
             rows.clear();
-            for(Collection.Pair p:Collection.cached(this))
-                if(p.name.toLowerCase(java.util.Locale.ROOT).contains(allQuery.trim().toLowerCase(java.util.Locale.ROOT)))rows.add(p);
-            if(sortByName)rows.sort((x,y)->x.name.compareToIgnoreCase(y.name));
+            String term=allQuery.trim().toLowerCase(java.util.Locale.ROOT);
+            for(Collection.Pair p:Collection.cards(Collection.cached(this)))
+                if(p.matches(term))rows.add(p);
+            if(sortByName)rows.sort((x,y)->x.cardTitle().compareToIgnoreCase(y.cardTitle()));
             else rows.sort(java.util.Comparator.comparingInt(x->x.order));
             empty.setText(L.t("Ничего не найдено"));empty.setVisibility(rows.isEmpty()?View.VISIBLE:View.GONE);
             adapter.notifyDataSetChanged();
@@ -679,6 +707,16 @@ abstract class LibraryPart extends DiscoverPart {
         }
         return outer;
     }
+    void pickCollection(Collection.Pair p) {
+        if(p.colors.isEmpty()){openCollection(p);return;}
+        forgetTransfer();
+        ColorPicker.show(this,p.selected(this),option->pairStatus(option,true),choice->{
+            prefs.edit().putString("collection_color_"+choice.group,choice.work).apply();
+            refreshCards();
+            openCollection(choice);
+        });
+    }
+
     void openCollection(Collection.Pair p) {
         latest=transfers.get(p.id);
         if(latest!=null)return;
