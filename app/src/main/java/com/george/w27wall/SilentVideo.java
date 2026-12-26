@@ -12,7 +12,7 @@ import java.nio.ByteBuffer;
 import java.util.function.Consumer;
 
 /**
- * One-shot recovery for a wallpaper whose MediaPlayer stopped delivering frames.
+ * One-shot playback for clips with audio and recovery after a player failure.
  * Only the video track is selected. No audio sink, media session or focus request.
  * All codec operations are serialized with MediaPlayer release on w27-media.
  */
@@ -23,7 +23,7 @@ final class SilentVideo implements Runnable {
     private MediaExtractor source;
     private MediaCodec codec;
     private boolean closed, inputDone;
-    private long firstUs, startMs, lastOutput, stopUs = Long.MAX_VALUE;
+    private long firstUs, startMs, lastOutput, skipUntilUs = Long.MIN_VALUE, stopUs = Long.MAX_VALUE;
     private int frames, pending = -1;
     private float speed;
 
@@ -32,7 +32,19 @@ final class SilentVideo implements Runnable {
         this.result = result;
     }
 
-    void start(File file, Surface surface, float rate, boolean halfway) {
+    static boolean hasAudio(File file) throws java.io.IOException {
+        MediaExtractor tracks = new MediaExtractor();
+        try {
+            tracks.setDataSource(file.getAbsolutePath());
+            for (int i = 0; i < tracks.getTrackCount(); i++) {
+                String mime = tracks.getTrackFormat(i).getString(MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("audio/")) return true;
+            }
+            return false;
+        } finally { tracks.release(); }
+    }
+
+    void start(File file, Surface surface, float rate, boolean halfway, int offsetMs) {
         if (closed) return;
         try {
             if (surface == null || !surface.isValid()) throw new IllegalStateException("surface");
@@ -44,8 +56,18 @@ final class SilentVideo implements Runnable {
                 String mime = format.getString(MediaFormat.KEY_MIME);
                 if (mime == null || !mime.startsWith("video/")) continue;
                 source.selectTrack(i);
-                if (halfway && format.containsKey(MediaFormat.KEY_DURATION))
-                    stopUs = format.getLong(MediaFormat.KEY_DURATION) / 2;
+                if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                    long duration = format.getLong(MediaFormat.KEY_DURATION);
+                    long stop = halfway ? duration / 2 : duration;
+                    long offset = Math.min(offsetMs * 1000L, Math.max(0, stop - 300_000));
+                    long origin = Math.max(0, source.getSampleTime());
+                    if (halfway) stopUs = origin + stop;
+                    if (offset > 0) {
+                        skipUntilUs = origin + offset;
+                        source.seekTo(skipUntilUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                    }
+                }
+                format.setInteger(MediaFormat.KEY_PRIORITY, 1);
                 codec = MediaCodec.createDecoderByType(mime);
                 codec.configure(format, surface, null, 0);
                 codec.start();
@@ -54,7 +76,7 @@ final class SilentVideo implements Runnable {
                 return;
             }
             finish("no video");
-        } catch (Exception e) { finish(e.getClass().getSimpleName()); }
+        } catch (Exception e) { finish(reason(e)); }
     }
 
     @Override public void run() {
@@ -82,7 +104,8 @@ final class SilentVideo implements Runnable {
                 worker.postDelayed(this, 4);
                 return;
             }
-            boolean draw = info.size > 0 && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0;
+            boolean draw = info.size > 0 && info.presentationTimeUs >= skipUntilUs
+                    && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0;
             boolean end = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
             if (draw) {
                 if (frames == 0) { firstUs = info.presentationTimeUs; startMs = now; }
@@ -90,7 +113,7 @@ final class SilentVideo implements Runnable {
                 long wait = startMs + (long)(elapsedUs / (1000.0 * speed)) - now;
                 if (wait > 2000) { finish("timestamp gap"); return; }
                 if (wait > 0) { worker.postDelayed(this, wait); return; }
-                if (elapsedUs >= stopUs) end = true;
+                if (info.presentationTimeUs >= stopUs) end = true;
                 frames++;
             }
             codec.releaseOutputBuffer(pending, draw);
@@ -98,7 +121,13 @@ final class SilentVideo implements Runnable {
             lastOutput = now;
             if (end) finish(frames > 0 ? null : "no frames");
             else worker.post(this);
-        } catch (RuntimeException e) { finish(e.getClass().getSimpleName()); }
+        } catch (RuntimeException e) { finish(reason(e)); }
+    }
+
+    private static String reason(Exception e) {
+        if (e instanceof MediaCodec.CodecException failure)
+            return "MediaCodec " + failure.getErrorCode();
+        return e.getClass().getSimpleName();
     }
 
     private void finish(String error) {

@@ -10,8 +10,8 @@ android {
         applicationId = "com.foldflow.app.beta"
         minSdk = 30          // TYPE_HINGE_ANGLE sensor appeared in Android 11
         targetSdk = 35
-        versionCode = 175
-        versionName = "13.2.4"
+        versionCode = 176
+        versionName = "13.3"
     }
 
     buildTypes {
