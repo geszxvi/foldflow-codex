@@ -957,7 +957,7 @@ abstract class SettingsPart extends LibraryPart {
                 Store.SYS_COLORS, true, null, null), lp(12));
 
         col.addView(featureCard(L.t("Экономия заряда"),
-                L.t("В режиме энергосбережения или когда заряда меньше 20% обои не проигрывают анимацию и искры — сразу показывают финальный кадр."),
+                L.t("При системном энергосбережении или заряде 20% и ниже без подзарядки обои показывают статичный кадр без анимации и искр."),
                 Store.SYS_SAVER, null, null), lp(12));
         buildStoragePage(col);
     }

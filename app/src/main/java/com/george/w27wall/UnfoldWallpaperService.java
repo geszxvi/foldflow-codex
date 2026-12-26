@@ -133,7 +133,7 @@ public class UnfoldWallpaperService extends WallpaperService {
         private float[] baseOri;
         private volatile boolean fxPosted;
         private volatile long frameAt;                       // когда последний раз рисовали кадр (uptime)
-        private volatile boolean glVisible;
+        private volatile boolean glVisible, saving;
         private volatile android.app.WallpaperColors colors;
         private long lastPlayAt;          // когда телефон физически начали открывать/закрывать (elapsedRealtime)
         private long createdAt = SystemClock.elapsedRealtime();
@@ -148,7 +148,7 @@ public class UnfoldWallpaperService extends WallpaperService {
 
         private void primeStart() {
             if (!quick || visible || retired || item == null || reverseMode
-                    || Store.saving(UnfoldWallpaperService.this, prefs)) return;
+                    || saving || displayOff) return;
             if (player == null && backup == null && !preparing) {
                 prepareVideo(Lib.source(UnfoldWallpaperService.this, item, slot));
             } else if (prepared && !atStart && !isPlayingSafe()) {
@@ -203,25 +203,26 @@ public class UnfoldWallpaperService extends WallpaperService {
         private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context c, Intent i) {
-                if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
+                if (Intent.ACTION_BATTERY_CHANGED.equals(i.getAction())
+                        || android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED.equals(i.getAction())) {
+                    refreshSaving();
+                } else if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
                     displayOff = true;
-                    pendingPlay = false;
-                    pausePlayer();
+                    suspendPlayback();
                     // Первый кадр анимации кладём, только если при следующем включении она действительно начнётся
                     // (разблокировка, «всегда», свои обои блокировки). Иначе — финальный кадр: раньше экран мог
                     // так и остаться на первом кадре, если телефон не раскрывали (застывшие обои на внешнем экране)
                     boolean expect = hasLock() || prefs.getBoolean(Store.FX_UNLOCK, false)
                             || Store.always(UnfoldWallpaperService.this, prefs);
-                    if (expect) {
+                    if (expect && !saving) {
                         armAt = SystemClock.elapsedRealtime();     // не начнётся — вернём обычный кадр (disarm)
                         gl.post(() -> showStill(true));
                     } else gl.post(() -> { if (animStart < 0) showStill(false); });
                     // свои обои для блокировки: готовим их, пока экран погашен
                     if (hasLock()) main.postDelayed(() -> { loadedSig = null; loadItem(); }, 700);
-                    hingeRate(android.hardware.SensorManager.SENSOR_DELAY_NORMAL);   // экран погашен — датчик реже
                 } else if (Intent.ACTION_SCREEN_ON.equals(i.getAction())) {
                     displayOff = false;
-                    hingeRate(android.hardware.SensorManager.SENSOR_DELAY_FASTEST);
+                    updateMotion();
                     log(L.t("экран включён"));
                     if (hasLock()) loadItem();
                     request();
@@ -243,14 +244,60 @@ public class UnfoldWallpaperService extends WallpaperService {
 
         private int hingeDelay = -1;
 
-        /** Частота датчика шарнира: максимальная при включённом экране, редкая — при выключенном (экономия заряда). */
+        /** При выключенном дисплее и в режиме экономии датчик не нужен. */
         private void hingeRate(int delay) {
             if (sensors == null || delay == hingeDelay) return;
             android.hardware.Sensor hinge = sensors.getDefaultSensor(android.hardware.Sensor.TYPE_HINGE_ANGLE);
             if (hinge == null) return;
             sensors.unregisterListener(hingeListener);
-            sensors.registerListener(hingeListener, hinge, delay);
+            if (delay >= 0) sensors.registerListener(hingeListener, hinge, delay);
+            else lastAngle = -1;
             hingeDelay = delay;
+        }
+
+        private void refreshSaving() {
+            boolean next = Store.saving(UnfoldWallpaperService.this, prefs);
+            if (next == saving) return;
+            saving = next;
+            if (saving) {
+                suspendPlayback();
+                boolean video = slot != null && slot.video();
+                gl.post(() -> {
+                    if (video) showStill(false);
+                    else render();
+                });
+            } else updateMotion();
+        }
+
+        private void suspendPlayback() {
+            pendingPlay = reverseMode = false;
+            recoveries = 0;
+            armAt = physicalAt = 0;
+            releasePlayer();
+            updateMotion();
+        }
+
+        private void updateMotion() {
+            glVisible = visible && !displayOff && !saving;
+            hingeRate(displayOff || saving || isPreview() ? -1 : visible
+                    ? android.hardware.SensorManager.SENSOR_DELAY_FASTEST : android.hardware.SensorManager.SENSOR_DELAY_NORMAL);
+            updateTiltSensor();
+            main.removeCallbacks(restGuard);
+            main.removeCallbacks(aliveGuard);
+            if (glVisible) {
+                gl.post(() -> { if (glVisible) { kickFx(); startLiveTick(); } });
+                main.postDelayed(restGuard, 3000);
+                main.postDelayed(aliveGuard, 2500);
+            } else {
+                gl.post(() -> {
+                    gl.removeCallbacks(liveTick);
+                    gl.removeCallbacks(imageFrame);
+                    gl.removeCallbacks(fxFrame);
+                    fxPosted = liveArmed = scene.burstAlive = false;
+                    animStart = rippleStart = -1;
+                    awaitFrame = null;
+                });
+            }
         }
 
         private final Runnable holdWatcher = new Runnable() {
@@ -305,16 +352,17 @@ public class UnfoldWallpaperService extends WallpaperService {
             f.addAction(Intent.ACTION_SCREEN_ON);
             f.addAction(Intent.ACTION_SCREEN_OFF);
             f.addAction(Intent.ACTION_USER_PRESENT);
+            f.addAction(Intent.ACTION_BATTERY_CHANGED);
+            f.addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
+            saving = Store.saving(UnfoldWallpaperService.this, prefs);
+            android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
+            displayOff = pm != null && !pm.isInteractive();
             registerReceiver(screenReceiver, f, Context.RECEIVER_NOT_EXPORTED);
 
             // Датчик шарнира: точный момент, когда телефон начали открывать или закрывать.
             // Записывается сразу на диск — процесс обоев на Fold при смене экрана перезапускается.
             sensors = (android.hardware.SensorManager) getSystemService(Context.SENSOR_SERVICE);
-            android.hardware.Sensor hinge = sensors.getDefaultSensor(android.hardware.Sensor.TYPE_HINGE_ANGLE);
-            if (hinge != null) {
-                sensors.registerListener(hingeListener, hinge, android.hardware.SensorManager.SENSOR_DELAY_FASTEST);
-                hingeDelay = android.hardware.SensorManager.SENSOR_DELAY_FASTEST;
-            }
+            updateMotion();
 
             // Экран известен ещё до появления поверхности — начинаем готовить видео сразу
             screen = Store.screenFor(UnfoldWallpaperService.this, engineDisplay());
@@ -352,7 +400,7 @@ public class UnfoldWallpaperService extends WallpaperService {
          * на нём в прошлый раз (финальный кадр), и при быстром раскрытии видна вспышка.
          */
         private void armStart(String target) {
-            if (isPreview() || visible || !target.equals(screen) || slot == null) return;
+            if (isPreview() || visible || saving || displayOff || !target.equals(screen) || slot == null) return;
             armAt = SystemClock.elapsedRealtime();
             if (liveScene != null || !slot.video()) {
                 // живая сцена — её первый кадр; картинка — в начале своего приближения
@@ -461,12 +509,9 @@ public class UnfoldWallpaperService extends WallpaperService {
             trace(v ? "видно" : "скрыто");
             if (v && !visible) visibleAt = SystemClock.elapsedRealtime();
             visible = v;
-            glVisible = v;
-            updateTiltSensor();
+            updateMotion();
             if (v) {
                 Store.rotateIfDue(UnfoldWallpaperService.this);
-                kickFx();                                   // ночь/блёстки — перерисовать с актуальными эффектами
-                startLiveTick();
                 if (!isPreview() && screen != null) {
                     // Загорелся этот экран — значит, другой погас. Сразу кладём на другой первый кадр анимации:
                     // когда телефон раскроют или закроют, система на миг покажет именно его, а не финальный кадр.
@@ -482,8 +527,11 @@ public class UnfoldWallpaperService extends WallpaperService {
             if (!v) {
                 if (!isPreview() && screen != null) mark("hidden_" + screen + "_at");
                 switchChecked = false;
-                main.removeCallbacks(aliveGuard);
                 pausePlayer();
+                scheduleIdleRelease();
+                for (Object o : LIVE.keySet())
+                    if (o instanceof UnfoldEngine other && other != this && other.quick && !other.visible)
+                        other.scheduleIdleRelease();
                 if (refreshCut && quick) { loadedSig = null; loadItem(); }
                 if (quick && Store.COVER.equals(prefs.getString(Store.KEY_LAST_VISIBLE, null))) primeStart();
                 return;
@@ -504,10 +552,6 @@ public class UnfoldWallpaperService extends WallpaperService {
             checkSwitch();
             if (!pendingPlay) settleInterrupted();
             tryPlay();
-            main.removeCallbacks(restGuard);
-            main.postDelayed(restGuard, 3000);
-            main.removeCallbacks(aliveGuard);
-            main.postDelayed(aliveGuard, 2500);
         }
 
         /**
@@ -553,7 +597,7 @@ public class UnfoldWallpaperService extends WallpaperService {
 
         /** Закрыли телефон: на внешнем экране ролик идёт назад (если включено и обратное видео готово). */
         private boolean startReverse(long phys) {
-            if (!prefs.getBoolean(Store.FX_REVERSE, false) || item == null || slot == null || !slot.video()) return false;
+            if (saving || displayOff || !prefs.getBoolean(Store.FX_REVERSE, false) || item == null || slot == null || !slot.video()) return false;
             if ("collection".equals(item.tag)) return false;   // у пар коллекции своя анимация закрытия
             File rev = Reverser.revFile(UnfoldWallpaperService.this, item, slot);
             if (!rev.exists()) return false;
@@ -571,6 +615,7 @@ public class UnfoldWallpaperService extends WallpaperService {
 
         @Override
         public void onSharedPreferenceChanged(SharedPreferences p, String key) {
+            if (key == null || Store.SYS_SAVER.equals(key)) refreshSaving();
             if (quick && item != null && (PairLaunch.READY + item.id).equals(key)) {
                 if (visible) refreshCut = true;
                 else { loadedSig = null; loadItem(); }
@@ -655,8 +700,8 @@ public class UnfoldWallpaperService extends WallpaperService {
                 // нужен первый кадр анимации: запуск уже запрошен или телефон только что раскрыли/закрыли на этот экран
                 // (обои пересоздаются при раскрытии — запрос на запуск придёт чуть позже)
                 long hingeAt = prefs.getLong(Store.INNER.equals(screen) ? "unfold_at" : "fold_at", 0);
-                boolean wantStart = pendingPlay || SystemClock.elapsedRealtime() - hingeAt < 4000
-                        || (quick && Store.COVER.equals(prefs.getString(Store.KEY_LAST_VISIBLE, null)));
+                boolean wantStart = !saving && (pendingPlay || SystemClock.elapsedRealtime() - hingeAt < 4000
+                        || (quick && Store.COVER.equals(prefs.getString(Store.KEY_LAST_VISIBLE, null))));
                 gl.post(() -> {
                     recycleStills();
                     awaitFrame = null;
@@ -770,7 +815,7 @@ public class UnfoldWallpaperService extends WallpaperService {
 
         private boolean canRecover() {
             return visible && !retired && !displayOff && item != null && slot != null &&
-                    slot.video() && !Store.saving(UnfoldWallpaperService.this, prefs);
+                    slot.video() && !saving;
         }
 
         private final Runnable videoCheck = new Runnable() {
@@ -892,10 +937,27 @@ public class UnfoldWallpaperService extends WallpaperService {
 
         private volatile boolean preparing;
 
+        private final Runnable idleRelease = () -> {
+            if (visible || retired) return;
+            // Сохраняем быстрый старт раскрытия, пока внешние обои действительно видны.
+            if (quick && !saving && !displayOff) {
+                for (Object o : LIVE.keySet())
+                    if (o instanceof UnfoldEngine other && other.glVisible && Store.COVER.equals(other.screen)) return;
+            }
+            releasePlayer();
+            reverseMode = false;
+        };
+
+        private void scheduleIdleRelease() {
+            main.removeCallbacks(idleRelease);
+            if (!visible && (preparing || player != null)) main.postDelayed(idleRelease, 3000);
+        }
+
         private void prepareVideo(File f) {
-            if (retired || backup != null || videoOnly || decoderRetry != null) return;
+            if (retired || saving || displayOff || backup != null || videoOnly || decoderRetry != null) return;
             videoFile = f;
             preparing = true;
+            scheduleIdleRelease();
             watchPreparation();
             String candidate = quick && !reverseMode ? item.origin : null;
             long begin = SystemClock.elapsedRealtime();
@@ -949,7 +1011,7 @@ public class UnfoldWallpaperService extends WallpaperService {
                         preparedAt = SystemClock.elapsedRealtime();
                         prepareMs = preparedAt - begin;
                         log(L.t("видео готово (") + screen + ")");
-                        if (quick && !visible && !Store.saving(UnfoldWallpaperService.this, prefs)) {
+                        if (quick && !visible && !saving) {
                             try { x.seekTo(0, MediaPlayer.SEEK_CLOSEST_SYNC); }
                             catch (IllegalStateException ignore) { atStart = false; }
                         }
@@ -1068,7 +1130,7 @@ public class UnfoldWallpaperService extends WallpaperService {
 
         private void tryPlay() {
             if (!pendingPlay || !visible || item == null || retired || displayOff) return;
-            if (Store.saving(UnfoldWallpaperService.this, prefs)) {
+            if (saving) {
                 // Экономия заряда: без анимации, сразу финальный кадр
                 pendingPlay = false;
                 gl.post(() -> showStill(false));
@@ -1177,6 +1239,7 @@ public class UnfoldWallpaperService extends WallpaperService {
 
         private void releasePlayer() {
             stopWatch();
+            main.removeCallbacks(idleRelease);
             if (decoderRetry != null) main.removeCallbacks(decoderRetry);
             decoderRetry = null;
             videoOnly = false;
@@ -1206,7 +1269,11 @@ public class UnfoldWallpaperService extends WallpaperService {
 
         // Поздний JPEG может закрыть паузу до первого кадра, не отменяя ожидание видео.
         private void drawStill(Bitmap b) {
-            if (b == null || (mode == M_STILL && loadedStill == b && scene.hasStill())) return;
+            if (b == null) return;
+            if (mode == M_STILL && loadedStill == b && scene.hasStill()) {
+                if (saving) render();
+                return;
+            }
             scene.setStill(b);
             loadedStill = b;
             mode = M_STILL;
@@ -1244,8 +1311,8 @@ public class UnfoldWallpaperService extends WallpaperService {
                 main.postDelayed(this, 2000);
                 if (expectingVideo || isPlayingSafe()) return;
                 long now = SystemClock.uptimeMillis();
-                boolean sparks = prefs.getBoolean(Store.FX_SPARKLES, false) && !Store.saving(UnfoldWallpaperService.this, prefs);
-                boolean live = liveScene != null && !liveBroken && LiveScenes.animatesAtRest(liveScene) && !powerSave();
+                boolean sparks = prefs.getBoolean(Store.FX_SPARKLES, false);
+                boolean live = liveScene != null && !liveBroken && LiveScenes.animatesAtRest(liveScene);
                 if ((sparks || live) && now - frameAt > 1500) {
                     log(L.t("эффекты застыли — перезапущены"));
                     W27App.ev("обои " + screen + ": кадров нет " + (now - frameAt) + " мс — перезапуск эффектов");
@@ -1260,7 +1327,7 @@ public class UnfoldWallpaperService extends WallpaperService {
             long ago = frameAt == 0 ? -1 : SystemClock.uptimeMillis() - frameAt;
             // Diagnostic sampling never calls MediaPlayer from the UI watchdog.
             String v = backup != null ? "video-only" : expectingVideo ? "ждём кадры" : "в покое";
-            return "обои " + screen + (glVisible ? " (видно)" : " (скрыто)") + ": кадр " + (ago < 0 ? "ещё не было" : ago + " мс назад")
+            return "обои " + screen + (saving ? " (экономия)" : glVisible ? " (видно)" : " (скрыто)") + ": кадр " + (ago < 0 ? "ещё не было" : ago + " мс назад")
                     + " · " + v + (preparing ? " · готовится" : "");
         }
 
@@ -1290,16 +1357,10 @@ public class UnfoldWallpaperService extends WallpaperService {
             @Override
             public void run() {
                 if (!glVisible || liveScene == null || liveBroken || !LiveScenes.animatesAtRest(liveScene)) return;
-                if (powerSave()) return;
                 if (animStart < 0 && mode != M_VIDEO) render();
                 gl.postDelayed(this, 42);
             }
         };
-
-        private boolean powerSave() {
-            try { return ((android.os.PowerManager) getSystemService(POWER_SERVICE)).isPowerSaveMode(); }
-            catch (Throwable t) { return false; }
-        }
 
         private void startLiveTick() {
             gl.removeCallbacks(liveTick);
@@ -1309,7 +1370,7 @@ public class UnfoldWallpaperService extends WallpaperService {
         private final Runnable imageFrame = new Runnable() {
             @Override
             public void run() {
-                if (animStart < 0) return;
+                if (!glVisible || animStart < 0) return;
                 boolean live = liveScene != null && !liveBroken;
                 long dur = live ? LiveScenes.duration(liveScene, !Store.COVER.equals(screen)) : IMAGE_ANIM_MS;
                 float t = Math.min(1f, (SystemClock.uptimeMillis() - animStart) / (float) dur);
@@ -1348,12 +1409,12 @@ public class UnfoldWallpaperService extends WallpaperService {
             // Искры больше не включаются/выключаются по видимости обоев: при разблокировке система несколько раз
             // подряд скрывает и показывает обои, и искры то пропадали, то появлялись — экран «мигал».
             // Теперь они просто плавно появляются и гаснут, а видимость влияет только на то, крутить ли кадры.
-            boolean want = prefs.getBoolean(Store.FX_SPARKLES, false) && !Store.saving(UnfoldWallpaperService.this, prefs);
+            boolean want = prefs.getBoolean(Store.FX_SPARKLES, false) && !saving;
             long nowF = SystemClock.uptimeMillis();
             float dtF = sparkAt == 0 ? 0f : Math.min(0.1f, (nowF - sparkAt) / 1000f);
             sparkAt = nowF;
             float target = want ? 1f : 0f;
-            if (dtF == 0f) scene.sparkLevel = target;          // первый кадр — сразу как надо, без «проявления»
+            if (saving || dtF == 0f) scene.sparkLevel = target;
             scene.sparkLevel += Math.signum(target - scene.sparkLevel) * Math.min(Math.abs(target - scene.sparkLevel), dtF * 2.5f);
             scene.sparkles = want || scene.sparkLevel > 0.002f;
             if (scene.sparkles && nowF - sparkCfgAt > 1000) { scene.spark.configure(prefs); sparkCfgAt = nowF; }
@@ -1379,6 +1440,7 @@ public class UnfoldWallpaperService extends WallpaperService {
             @Override
             public void run() {
                 fxPosted = false;
+                if (!glVisible) return;
                 if (animStart >= 0) return;                  // кадры сейчас ведёт анимация картинки; она сама продолжит эффекты
                 render();
                 boolean videoRunning = mode == M_VIDEO && (backup != null || (player != null && prepared && isPlayingSafe()));
@@ -1389,7 +1451,7 @@ public class UnfoldWallpaperService extends WallpaperService {
         };
 
         private void kickFx() {
-            if (fxPosted) return;
+            if (!glVisible || fxPosted) return;
             fxPosted = true;
             gl.post(fxFrame);
         }
@@ -1423,11 +1485,12 @@ public class UnfoldWallpaperService extends WallpaperService {
 
         /** Касание пустого места: рябь и/или вспышка искр — что включено. */
         private void tapFx(float x, float y, String src) {
+            if (!glVisible || width <= 0 || height <= 0) return;
             long now = SystemClock.uptimeMillis();
             if (now - lastRippleAt < 120) return;          // касание и команда «tap» могут прийти обе
             lastRippleAt = now;
             if (prefs.getBoolean(Store.FX_RIPPLE, false)) startRipple(x, y, src);
-            if (prefs.getBoolean(Store.FX_TAPSPARK, false) && !Store.saving(UnfoldWallpaperService.this, prefs)) {
+            if (prefs.getBoolean(Store.FX_TAPSPARK, false)) {
                 float fx = x / width, fy = y / height;
                 gl.post(() -> {
                     scene.spark.configure(prefs);          // цвет — как у искр в настройках
@@ -1513,6 +1576,7 @@ public class UnfoldWallpaperService extends WallpaperService {
         private final android.view.Choreographer.FrameCallback parFrame = new android.view.Choreographer.FrameCallback() {
             @Override
             public void doFrame(long ns) {
+                if (!glVisible) { parLoop = false; return; }
                 float dt = parLastNs == 0 ? 0.016f : Math.min(0.05f, (ns - parLastNs) / 1e9f);
                 parLastNs = ns;
                 float k = 1f - (float) Math.exp(-dt * 8f);          // мягкое догоняние, одинаковое при 60 и 120 Гц
@@ -1532,12 +1596,9 @@ public class UnfoldWallpaperService extends WallpaperService {
             if (sensors == null) return;
             sensors.unregisterListener(tilt);
             baseOri = null;
-            if (visible && !isPreview() && (prefs.getBoolean(Store.FX_PARALLAX, false) || prefs.getBoolean(Store.FX_GLARE, false))) {
+            if (glVisible && !isPreview() && (prefs.getBoolean(Store.FX_PARALLAX, false) || prefs.getBoolean(Store.FX_GLARE, false))) {
                 android.hardware.Sensor rv = sensors.getDefaultSensor(android.hardware.Sensor.TYPE_GAME_ROTATION_VECTOR);
-                // в режиме экономии параллакс обновляется реже
-                int rate = Store.saving(UnfoldWallpaperService.this, prefs)
-                        ? android.hardware.SensorManager.SENSOR_DELAY_UI : android.hardware.SensorManager.SENSOR_DELAY_GAME;
-                if (rv != null) sensors.registerListener(tilt, rv, rate);
+                if (rv != null) sensors.registerListener(tilt, rv, android.hardware.SensorManager.SENSOR_DELAY_GAME);
             }
         }
 

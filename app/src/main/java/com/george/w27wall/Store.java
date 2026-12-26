@@ -64,8 +64,10 @@ final class Store {
         android.os.PowerManager pm = (android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE);
         if (pm != null && pm.isPowerSaveMode()) return L.t("включено энергосбережение");
         android.os.BatteryManager bm = (android.os.BatteryManager) c.getSystemService(Context.BATTERY_SERVICE);
-        if (bm != null && !bm.isCharging() && bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) <= 20)
-            return L.t("заряд 20% или меньше");
+        if (bm != null && !bm.isCharging()) {
+            int level = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            if (level >= 0 && level <= 20) return L.t("заряд 20% или меньше");
+        }
         return null;
     }
 

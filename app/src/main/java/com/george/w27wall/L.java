@@ -740,7 +740,7 @@ final class L {
         m.put("Смена обоев по расписанию", "Scheduled wallpaper change");
         m.put("Обои сами меняются на следующие из «Моих обоев» — в первую очередь пары, чтобы оба экрана менялись вместе.", "The wallpaper changes to the next one from My wallpapers — pairs first, so both screens change together.");
         m.put("Экономия заряда", "Battery saver");
-        m.put("В режиме энергосбережения или когда заряда меньше 20% обои не проигрывают анимацию и искры — сразу показывают финальный кадр.", "In power saving mode or below 20% battery the wallpaper skips the animation and sparkles — it shows the final frame right away.");
+        m.put("При системном энергосбережении или заряде 20% и ниже без подзарядки обои показывают статичный кадр без анимации и искр.", "Wallpapers stay still without animation or sparkles when system battery saver is on or the battery is at 20% or less and not charging.");
         m.put("Можно добавить вручную: шторка → ✎ → Fold Flow 2", "You can add it manually: Quick Settings → ✎ → Fold Flow 2");
         m.put("Шторка → ✎ «Изменить» → перетащите Fold Flow 2", "Quick Settings → ✎ “Edit” → drag Fold Flow 2");
         m.put("ДОСТУПНО ОБНОВЛЕНИЕ", "UPDATE AVAILABLE");
