@@ -7,6 +7,12 @@ public class W27App extends Application {
     private static volatile android.content.Context APP;
     static android.content.Context ctx() { return APP; }
 
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_BACKGROUND || (level >= TRIM_MEMORY_RUNNING_LOW && level < TRIM_MEMORY_UI_HIDDEN))
+            UnfoldWallpaperService.STILLS.evictAll();
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -22,12 +28,6 @@ public class W27App extends Application {
             for (java.io.File f : files) if (f.isFile() && !f.delete()) cleared = false;
             prefs.edit().remove("fx_hinge_pairs").putBoolean("cleanup_hinge_159", cleared).apply();
         });
-        Bg.run(() -> {
-            Lib.recover(this);
-            BackupArchive.cleanPreviousRuns(this);
-            MediaImport.cleanPreviousRuns(this);
-            WallpaperStorage.schedule(this);
-        });
         Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
             try {
@@ -42,6 +42,12 @@ public class W27App extends Application {
             if (prev != null) prev.uncaughtException(t, e);
         });
         startDiagnostics(prefs);
+        Bg.run(() -> {
+            Lib.recover(this);
+            BackupArchive.cleanPreviousRuns(this);
+            MediaImport.cleanPreviousRuns(this);
+            WallpaperStorage.schedule(this);
+        });
     }
 
     // Only the most recent process of this package is relevant. Wallpaper engines may
@@ -60,9 +66,12 @@ public class W27App extends Application {
         long previous = prefs.getLong(START, 0);
         int pid = prefs.getInt(PID, 0);
         String crash = prefs.getString("last_crash", null);
+        String header = "Fold Flow 2 " + prefs.getString("process_version", "?")
+                + " · Android " + android.os.Build.VERSION.RELEASE + " · " + android.os.Build.MODEL + "\n";
         android.content.SharedPreferences.Editor edit = prefs.edit()
+                .putString("process_version", Updater.installedName(this))
                 .putLong(START, start).putInt(PID, android.os.Process.myPid());
-        if (crash != null) edit.putString(REPORT, crash).remove("last_crash");
+        if (crash != null) edit.putString(REPORT, header + crash).remove("last_crash");
         edit.apply();
         Bg.run(() -> {
             // A legacy freeze.txt could be written by a completely healthy background process.
@@ -90,7 +99,7 @@ public class W27App extends Application {
                         long sampled = prefs.getLong("ui_delay_at", 0);
                         if ("ANR".equals(kind) && sampled >= previous && sampled <= at && at - sampled < 60000)
                             info += "\n" + prefs.getString(STALL, "");
-                        prefs.edit().putString(REPORT, info).apply();
+                        prefs.edit().putString(REPORT, header + info).apply();
                     }
                     return;
                 }
@@ -143,16 +152,11 @@ public class W27App extends Application {
                 b.append("экран ").append(d.getDisplayId()).append(": ").append(pt.x).append("×").append(pt.y).append(" · ").append(st).append('\n');
             }
             b.append("приложение: ").append(where.isEmpty() ? "свёрнуто" : where).append('\n');
-            android.content.SharedPreferences p = Store.prefs(this);
-            for (String sc : new String[]{Store.COVER, Store.INNER}) {
-                Lib.Item it = Lib.get(this, p.getString(Store.activeKey(sc), ""));
-                Lib.Slot sl = it == null ? null : it.slot(sc);
-                b.append("обои ").append(sc).append(": ").append(it == null ? "нет" : it.name)
-                        .append(sl == null ? "" : sl.video() ? " (видео " + sl.w + "×" + sl.h + ")" : " (картинка)").append('\n');
-            }
+            // Сторож не должен ждать блокировку библиотеки, пока основной поток завис.
+            java.util.Map<String, ?> values = Store.prefs(this).getAll();
             StringBuilder fx = new StringBuilder();
             for (String k : new String[]{Store.FX_RIPPLE, Store.FX_PARALLAX, Store.FX_DIM, Store.FX_REVERSE, Store.FX_UNLOCK, Store.FX_NIGHT, Store.FX_SPARKLES, Store.FX_GLARE, Store.FX_TAPSPARK})
-                for (String k2 : p.getAll().keySet()) if (k2.equals(k) || k2.startsWith(k + "@")) if (p.getBoolean(k2, false)) fx.append(k2.replace("fx_", "")).append(' ');
+                for (String k2 : values.keySet()) if (k2.equals(k) || k2.startsWith(k + "@")) if (Boolean.TRUE.equals(values.get(k2))) fx.append(k2.replace("fx_", "")).append(' ');
             b.append("эффекты: ").append(fx.length() == 0 ? "нет" : fx.toString().trim()).append('\n');
         } catch (Throwable e) { b.append("(обстановка: ").append(e.getClass().getSimpleName()).append(")\n"); }
         try { b.append(UnfoldWallpaperService.states()); } catch (Throwable ignored) { }

@@ -184,7 +184,8 @@ final class GlScene {
     Surface init(SurfaceTexture.OnFrameAvailableListener onFrame, android.os.Handler glHandler) {
         dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
         int[] ver = new int[2];
-        EGL14.eglInitialize(dpy, ver, 0, ver, 1);
+        if (dpy == EGL14.EGL_NO_DISPLAY || !EGL14.eglInitialize(dpy, ver, 0, ver, 1))
+            throw new IllegalStateException("EGL display");
         int[] attrs = {
                 EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
                 EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
@@ -192,13 +193,16 @@ final class GlScene {
                 EGL14.EGL_NONE};
         EGLConfig[] cfgs = new EGLConfig[1];
         int[] n = new int[1];
-        EGL14.eglChooseConfig(dpy, attrs, 0, cfgs, 0, 1, n, 0);
+        if (!EGL14.eglChooseConfig(dpy, attrs, 0, cfgs, 0, 1, n, 0) || n[0] == 0)
+            throw new IllegalStateException("EGL config");
         cfg = cfgs[0];
         ctx = EGL14.eglCreateContext(dpy, cfg, EGL14.EGL_NO_CONTEXT,
                 new int[]{EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE}, 0);
         pbuffer = EGL14.eglCreatePbufferSurface(dpy, cfg,
                 new int[]{EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE}, 0);
-        EGL14.eglMakeCurrent(dpy, pbuffer, pbuffer, ctx);
+        if (ctx == EGL14.EGL_NO_CONTEXT || pbuffer == EGL14.EGL_NO_SURFACE
+                || !EGL14.eglMakeCurrent(dpy, pbuffer, pbuffer, ctx))
+            throw new IllegalStateException("EGL context");
 
         prog2d = program(VS, FS_2D);
         progOes = program(VS, FS_OES);
@@ -238,7 +242,9 @@ final class GlScene {
             window = EGL14.EGL_NO_SURFACE;
         }
         if (window == EGL14.EGL_NO_SURFACE) return false;
-        return EGL14.eglMakeCurrent(dpy, window, window, ctx);
+        if (EGL14.eglMakeCurrent(dpy, window, window, ctx)) return true;
+        detach();
+        return false;
     }
 
     void detach() {
@@ -254,21 +260,34 @@ final class GlScene {
     void setSize(int w, int h) { width = w; height = h; }
 
     void setStill(Bitmap b) {
-        if (b == null) { hasStill = false; return; }
+        hasStill = false;
+        if (b == null || b.isRecycled() || ctx == EGL14.EGL_NO_CONTEXT) return;
         int[] max = new int[1];
         GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, max, 0);
         Bitmap up = b;
         int lim = max[0] > 0 ? max[0] : 4096;
-        if (b.getWidth() > lim || b.getHeight() > lim) {
-            float k = (float) lim / Math.max(b.getWidth(), b.getHeight());
-            up = Bitmap.createScaledBitmap(b, Math.round(b.getWidth() * k), Math.round(b.getHeight() * k), true);
+        try {
+            if (b.getWidth() > lim || b.getHeight() > lim) {
+                float k = (float) lim / Math.max(b.getWidth(), b.getHeight());
+                up = Bitmap.createScaledBitmap(b, Math.max(1, Math.round(b.getWidth() * k)),
+                        Math.max(1, Math.round(b.getHeight() * k)), true);
+            }
+            if (up.getConfig() != Bitmap.Config.ARGB_8888) {
+                Bitmap copy = up.copy(Bitmap.Config.ARGB_8888, false);
+                if (up != b) up.recycle();
+                up = copy;
+                if (up == null) return;
+            }
+            // A lost context can keep returning an error.
+            for (int i = 0; i < 8 && GLES20.glGetError() != GLES20.GL_NO_ERROR; i++) { }
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, stillTex);
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, up, 0);
+            hasStill = GLES20.glGetError() == GLES20.GL_NO_ERROR;
+        } catch (RuntimeException | OutOfMemoryError error) {
+            W27App.ev("GL bitmap · " + error.getClass().getSimpleName());
+        } finally {
+            if (up != null && up != b) up.recycle();
         }
-        if (up.getConfig() != Bitmap.Config.ARGB_8888) up = up.copy(Bitmap.Config.ARGB_8888, false);
-        while (GLES20.glGetError() != GLES20.GL_NO_ERROR) { /* сбросить старые ошибки */ }
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, stillTex);
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, up, 0);
-        if (up != b) up.recycle();
-        hasStill = GLES20.glGetError() == GLES20.GL_NO_ERROR;
     }
 
     boolean hasStill() { return hasStill; }
@@ -385,8 +404,12 @@ final class GlScene {
         livePrograms.clear();
         liveFbo = liveTex = 0; liveKey = null;      // удаляются вместе с контекстом
         detach();
-        if (videoSurface != null) videoSurface.release();
-        if (videoTexture != null) videoTexture.release();
+        if (videoSurface != null) { videoSurface.release(); videoSurface = null; }
+        if (videoTexture != null) {
+            videoTexture.setOnFrameAvailableListener(null);
+            videoTexture.release();
+            videoTexture = null;
+        }
         if (dpy != EGL14.EGL_NO_DISPLAY) {
             EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
             if (pbuffer != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(dpy, pbuffer);
@@ -394,6 +417,9 @@ final class GlScene {
             EGL14.eglTerminate(dpy);
         }
         dpy = EGL14.EGL_NO_DISPLAY;
+        pbuffer = EGL14.EGL_NO_SURFACE;
+        ctx = EGL14.EGL_NO_CONTEXT;
+        EGL14.eglReleaseThread();
     }
 
     // ---------- внутреннее ----------
@@ -531,6 +557,8 @@ final class GlScene {
         GLES20.glAttachShader(p, v);
         GLES20.glAttachShader(p, f);
         GLES20.glLinkProgram(p);
+        GLES20.glDeleteShader(v);
+        GLES20.glDeleteShader(f);
         return p;
     }
 

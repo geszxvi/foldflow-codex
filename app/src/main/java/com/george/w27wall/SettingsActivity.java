@@ -219,10 +219,9 @@ public class SettingsActivity extends SettingsPart {
             if (!uiResumed || isFinishing() || isDestroyed()) return;
             String crash = prefs.getString(W27App.REPORT, null);
             if (crash == null) return;
-            prefs.edit().remove(W27App.REPORT).apply();
             Store.log(this, L.t("ПАДЕНИЕ ") + crash);
-            String report = "Fold Flow 2 " + Updater.installedName(this) + " · Android " + android.os.Build.VERSION.RELEASE
-                    + " · " + android.os.Build.MODEL + "\n" + crash;
+            String report = crash.startsWith("Fold Flow 2 ") ? crash : "Fold Flow 2 · Android "
+                    + android.os.Build.VERSION.RELEASE + " · " + android.os.Build.MODEL + "\n" + crash;
             Glass.sheet(this, L.t("Приложение закрылось с ошибкой"),
                     L.t("Отчёт готов — скопируйте или отправьте его, так причину можно найти точно."),
                     new String[]{L.t("Скопировать отчёт"), L.t("Отправить…"), L.t("Закрыть")}, i -> {
@@ -235,6 +234,7 @@ public class SettingsActivity extends SettingsPart {
                             startActivity(Intent.createChooser(send, L.t("Отправить отчёт")));
                         }
                     });
+            if (crash.equals(prefs.getString(W27App.REPORT, null))) prefs.edit().remove(W27App.REPORT).apply();
         }, 600);
 
         if (pendingUpdate != null && getPackageManager().canRequestPackageInstalls()) {
