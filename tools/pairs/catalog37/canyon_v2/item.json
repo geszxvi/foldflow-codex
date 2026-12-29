@@ -1,0 +1,11 @@
+{
+  "id": "canyon_v2",
+  "work": "canyon",
+  "name": "Каньон",
+  "name_en": "Canyon",
+  "thumb": "canyon_v2_thumb.jpg",
+  "phone_thumb": "canyon_v2_phone_thumb.jpg",
+  "cover": "canyon_v2_cover.mp4",
+  "inner": "canyon_v2_inner.mp4",
+  "phone": "canyon_v2_phone.mp4"
+}

@@ -1,0 +1,64 @@
+{
+  "version": 37,
+  "media_commit": "38d8cfcd3d2202d9b6af539e9e8fa2869562d25d",
+  "catalog_commit": "05b22ef76e0912a528fd3e80ddcb20f2eaf4457d",
+  "items": [
+    {
+      "id": "canyon_v2",
+      "work": "canyon",
+      "name": "Каньон",
+      "name_en": "Canyon",
+      "thumb": "canyon_v2_thumb.jpg",
+      "phone_thumb": "canyon_v2_phone_thumb.jpg",
+      "cover": "canyon_v2_cover.mp4",
+      "inner": "canyon_v2_inner.mp4",
+      "phone": "canyon_v2_phone.mp4",
+      "preview": "quick13_canyon_v2_preview.mp4",
+      "phone_preview": "quick13_canyon_v2_phone_preview.mp4",
+      "cover_preview": "demo14_canyon_v2_cover.mp4",
+      "inner_preview": "demo14_canyon_v2_inner.mp4",
+      "revision": "canyon_v2",
+      "cover_bytes": 2726495,
+      "inner_bytes": 9310339,
+      "phone_bytes": 7015178
+    }
+  ],
+  "files": {
+    "canyon_v2_cover.mp4": {
+      "bytes": 2726495,
+      "sha256": "3ac8cfd60b2481029df38d0a0974c80cb05c44ccb1c76f47c0196ba7bbdae39b"
+    },
+    "canyon_v2_inner.mp4": {
+      "bytes": 9310339,
+      "sha256": "480af7eb72eb65b7ba0e9a332297f4123e5f137ad9e2a6961ffa62efe5eb5ce8"
+    },
+    "canyon_v2_phone.mp4": {
+      "bytes": 7015178,
+      "sha256": "e7288b9ec5720cada73c24519da5451935ad1f88847e325ddc49a637834815b7"
+    },
+    "quick13_canyon_v2_preview.mp4": {
+      "bytes": 397942,
+      "sha256": "ae245d1fb7d9203c45517f02573a9cece3e252f8b039af91cc42957ccb8e74c0"
+    },
+    "demo14_canyon_v2_cover.mp4": {
+      "bytes": 113889,
+      "sha256": "d2e38befba8ae214fd09fb086d9551cf2144ac14eb0ae7465056329fb8c38aec"
+    },
+    "demo14_canyon_v2_inner.mp4": {
+      "bytes": 292369,
+      "sha256": "88aa21437ee9ae9ce4025fe397322098acdcd9cdc3587f3e1d8bcb1d3d8a5887"
+    },
+    "quick13_canyon_v2_phone_preview.mp4": {
+      "bytes": 270935,
+      "sha256": "9359b854741a303c2d99842aacc5922cb4f6500ef73ebecb1d17e1b874f6e873"
+    },
+    "canyon_v2_thumb.jpg": {
+      "bytes": 206970,
+      "sha256": "b5c42eb994565720ee913f13151191f8fd3cd657fd310d034760ddb5425da1cb"
+    },
+    "canyon_v2_phone_thumb.jpg": {
+      "bytes": 130998,
+      "sha256": "76dec4804f43fee0aeb0187cc5f592589c8cfad0ff0b7844211a5bef20c2b58f"
+    }
+  }
+}
