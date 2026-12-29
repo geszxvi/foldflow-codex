@@ -1,0 +1,11 @@
+{
+  "id": "slice_v6",
+  "work": "slice",
+  "name": "Разрез",
+  "name_en": "Slice",
+  "thumb": "slice_v6_thumb.jpg",
+  "phone_thumb": "slice_v6_phone_thumb.jpg",
+  "cover": "slice_v6_cover.mp4",
+  "inner": "slice_v6_inner.mp4",
+  "phone": "slice_v6_phone.mp4"
+}

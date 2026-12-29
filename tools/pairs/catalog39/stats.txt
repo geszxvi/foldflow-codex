@@ -1,0 +1,10 @@
+v 5 cover 120 60fps, Mbps avg / peak 250ms 36.24 46.83
+modeled px/frame, peak of median, p95 and p99: [ 6.24 12.58 13.34]
+v 6 cover 180 60fps, Mbps avg / peak 250ms 19.56 22.34
+modeled px/frame, peak of median, p95 and p99: [4.07 7.69 8.22]
+v 5 inner 210 60fps, Mbps avg / peak 250ms 46.78 97.32
+modeled px/frame, peak of median, p95 and p99: [10.59 17.88 18.7 ]
+v 6 inner 300 60fps, Mbps avg / peak 250ms 30.03 37.62
+modeled px/frame, peak of median, p95 and p99: [ 6.52 10.86 11.36]
+v 5 phone 330 60fps, Mbps avg / peak 250ms 43.74 62.12
+v 6 phone 480 60fps, Mbps avg / peak 250ms 21.01 29.17
