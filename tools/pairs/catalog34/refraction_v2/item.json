@@ -1,0 +1,11 @@
+{
+  "id": "refraction_v2",
+  "work": "refraction",
+  "name": "Рефракция",
+  "name_en": "Refraction",
+  "thumb": "refraction_v2_thumb.jpg",
+  "phone_thumb": "refraction_v2_phone_thumb.jpg",
+  "cover": "refraction_v2_cover.mp4",
+  "inner": "refraction_v2_inner.mp4",
+  "phone": "refraction_v2_phone.mp4"
+}

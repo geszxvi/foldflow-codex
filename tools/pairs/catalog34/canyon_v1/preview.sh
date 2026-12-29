@@ -1,0 +1,2 @@
+ffmpeg -v error -y -threads 2 -i collection/canyon_v1_cover.mp4 -threads 2 -i collection/canyon_v1_inner.mp4 -filter_complex_threads 2 -filter_complex '[0]crop=1080:2504:0:8,pad=2256:2504:588:0:black[a];[a][1]concat=n=2:v=1:a=0,scale=1128:1252:flags=lanczos,setsar=1' -c:v libx264 -preset veryfast -threads 2 -crf 15 -movflags +faststart Canyon-60.mp4
+ffprobe -v error -select_streams v -show_entries stream=width,height,nb_frames,r_frame_rate Canyon-60.mp4

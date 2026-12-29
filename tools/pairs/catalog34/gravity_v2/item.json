@@ -1,0 +1,11 @@
+{
+  "id": "gravity_v2",
+  "work": "gravity",
+  "name": "Гравитация",
+  "name_en": "Gravity",
+  "thumb": "gravity_v2_thumb.jpg",
+  "phone_thumb": "gravity_v2_phone_thumb.jpg",
+  "cover": "gravity_v2_cover.mp4",
+  "inner": "gravity_v2_inner.mp4",
+  "phone": "gravity_v2_phone.mp4"
+}

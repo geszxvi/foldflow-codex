@@ -1,0 +1,11 @@
+{
+  "id": "distortion_v2",
+  "work": "distortion",
+  "name": "Искажение",
+  "name_en": "Distortion",
+  "thumb": "distortion_v2_thumb.jpg",
+  "phone_thumb": "distortion_v2_phone_thumb.jpg",
+  "cover": "distortion_v2_cover.mp4",
+  "inner": "distortion_v2_inner.mp4",
+  "phone": "distortion_v2_phone.mp4"
+}

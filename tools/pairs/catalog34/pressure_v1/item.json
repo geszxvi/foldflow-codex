@@ -1,0 +1,11 @@
+{
+  "id": "pressure_v1",
+  "work": "pressure",
+  "name": "Давление",
+  "name_en": "Pressure",
+  "thumb": "pressure_v1_thumb.jpg",
+  "phone_thumb": "pressure_v1_phone_thumb.jpg",
+  "cover": "pressure_v1_cover.mp4",
+  "inner": "pressure_v1_inner.mp4",
+  "phone": "pressure_v1_phone.mp4"
+}

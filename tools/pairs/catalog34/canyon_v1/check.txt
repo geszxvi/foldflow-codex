@@ -1,0 +1,6 @@
+cover 120 frames, peak 4.177, end 0.085
+inner 210 frames, peak 6.867, end 0.021
+inner first 100 ms MAE 7.279
+phone 330 frames, peak 3.998, end 0.009
+phone minimum 8-frame motion 0.823
+junction MAE 1.270
