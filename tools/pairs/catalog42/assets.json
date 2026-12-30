@@ -1,0 +1,64 @@
+{
+  "version": 42,
+  "media_commit": "4e12b8ac10aac2df277b086d179013488d116c98",
+  "catalog_commit": "ec697e305a6bddcc2a56325fd6f8a0afc3dcf2ff",
+  "items": [
+    {
+      "id": "slice_v9",
+      "work": "slice",
+      "name": "Разрез",
+      "name_en": "Slice",
+      "thumb": "slice_v9_thumb.jpg",
+      "phone_thumb": "slice_v9_phone_thumb.jpg",
+      "cover": "slice_v9_cover.mp4",
+      "inner": "slice_v9_inner.mp4",
+      "phone": "slice_v9_phone.mp4",
+      "preview": "quick13_slice_v9_preview.mp4",
+      "phone_preview": "quick13_slice_v9_phone_preview.mp4",
+      "cover_preview": "demo14_slice_v9_cover.mp4",
+      "inner_preview": "demo14_slice_v9_inner.mp4",
+      "revision": "slice_v9",
+      "cover_bytes": 5347624,
+      "inner_bytes": 9465855,
+      "phone_bytes": 11742159
+    }
+  ],
+  "files": {
+    "slice_v9_cover.mp4": {
+      "bytes": 5347624,
+      "sha256": "2d476f684ab68b0737cb99492cc0bc91bf47b39aeddfa2aa551f5327b2c4c2bf"
+    },
+    "slice_v9_inner.mp4": {
+      "bytes": 9465855,
+      "sha256": "bfac6e34fcb5f82a99304aba79043c75f06f9a7c42facbc9d1cf878923ad59fa"
+    },
+    "slice_v9_phone.mp4": {
+      "bytes": 11742159,
+      "sha256": "424274c379b0fca4904fd67a9869d4c45f2b8abd8710d344de7cb32a2ec89da9"
+    },
+    "quick13_slice_v9_preview.mp4": {
+      "bytes": 397270,
+      "sha256": "8dadb114bbcd67a25a363f354ebcc7ea452855c3b30caeb125b7994dbe9e7961"
+    },
+    "demo14_slice_v9_cover.mp4": {
+      "bytes": 166426,
+      "sha256": "b1dc2f94f28ffd54751d24c16cf642eb5399e87d6d6d4b6f7b1f01708aceacee"
+    },
+    "demo14_slice_v9_inner.mp4": {
+      "bytes": 238665,
+      "sha256": "1c79c72dd987d45933f3d13c42c2d30062b2afe9c6f9a7091e9d1475dca7e181"
+    },
+    "quick13_slice_v9_phone_preview.mp4": {
+      "bytes": 406905,
+      "sha256": "288445b80c979ad5d37a4a67cd33e0d2416ae9f4b68666b5477f16d584b820c4"
+    },
+    "slice_v9_thumb.jpg": {
+      "bytes": 342178,
+      "sha256": "4cfdb7191ed247aa424a485c3aea789e50bb4e5fda931a02ae24c8e06a664475"
+    },
+    "slice_v9_phone_thumb.jpg": {
+      "bytes": 289288,
+      "sha256": "10b12c211dd13860222177d8fa2c8d4fc477ecaab2e773047f019742dcd11666"
+    }
+  }
+}

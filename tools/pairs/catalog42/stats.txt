@@ -1,0 +1,9 @@
+cover 8 60fps. Mean luma difference in 100 ms bins, last second: [17.12 17.07 17.06 17.15 17.2  16.81 13.12  6.28  0.8   0.  ] hold entry 0.037
+cover 9 60fps. Mean luma difference in 100 ms bins, last second: [19.41 18.23 16.14 13.3  10.    6.69  3.67  1.35  0.27  0.  ] hold entry 0.726
+inner 8 60fps. Mean luma difference in 100 ms bins, last second: [4.711e+01 4.636e+01 4.570e+01 4.496e+01 4.403e+01 3.902e+01 2.752e+01
+ 1.231e+01 1.500e+00 2.000e-02] hold entry 0.11
+P99 RGB spread, P99 between blades, % gap pixels > 65: 46.0 190.33333333333334 7.196
+inner 9 60fps. Mean luma difference in 100 ms bins, last second: [44.02 38.49 32.59 25.92 19.24 12.47  6.55  2.31  0.37  0.  ] hold entry 0.734
+P99 RGB spread, P99 between blades, % gap pixels > 65: 20.0 5.0 0.0
+phone 8 60fps. Mean luma difference in 100 ms bins, last second: [54.55 53.3  51.93 50.3  45.69 36.15 24.1  10.84  1.38  0.  ] hold entry 0.09
+phone 9 60fps. Mean luma difference in 100 ms bins, last second: [39.46 33.77 27.78 21.92 16.04 10.44  5.58  1.99  0.34  0.  ] hold entry 0.773
