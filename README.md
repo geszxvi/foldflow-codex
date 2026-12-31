@@ -1,33 +1,57 @@
+**Fold Flow** brings live wallpapers to Android phones and foldables. Play a video as one continuous scene on a phone, or start it on the cover screen and watch it unfold across the inner display.
+
+[![Watch the Fold Flow demo — 42 seconds. Infinity on the cover and inner displays.](docs/media/watch.webp)](https://github.com/user-attachments/assets/032029bc-be54-45af-9317-92b8c9011692)
+
 <p align="center">
-  <img src="docs/images/fold-flow.svg" width="100%" alt="Fold Flow 2 — Live wallpapers for Android foldables">
-</p>
-<p align="center">
-  <a href="https://raw.githubusercontent.com/geszxvi/foldflow-codex-updates/main/FoldFlow-2-13.4.apk"><strong>Download beta 13.4</strong></a> ·
-  <a href="https://github.com/geszxvi/foldflow-codex-updates">Update channel</a> ·
-  <a href="https://github.com/geszxvi/foldflow-codex/blob/main/CHANGELOG.md">Changelog</a> ·
-  <a href="#build-a-debug-apk">Build from source</a>
+  <a href="https://raw.githubusercontent.com/geszxvi/foldflow-codex-updates/main/FoldFlow-2-13.4.apk"><strong>Download APK</strong></a> · Android&nbsp;11+ · Beta&nbsp;13.4
 </p>
 
-**One scene, two displays.** A portrait wallpaper can lose its subject when a foldable opens to a wider screen. Fold Flow 2 lets you frame the cover and inner displays separately. With a matching pair of clips, a scene can start on the cover and continue as you unfold the phone.
+## From the catalog to your screen
 
-## Try a wallpaper
+<p align="center">
+  <a href="docs/media/browse.webp"><img src="docs/media/browse.webp" width="32%" alt="Browsing the animated wallpaper collection"></a>
+  <a href="docs/media/preview.webp"><img src="docs/media/preview.webp" width="32%" alt="Checking the Canyon wallpaper on the cover and inner screens"></a>
+  <a href="docs/media/unfold.webp"><img src="docs/media/unfold.webp" width="32%" alt="A sphere of tiles opens into a full-screen animation as the phone unfolds"></a>
+</p>
 
-| In the app | What you can do |
-| --- | --- |
-| **Catalog** | Browse the online collection, compare available color variants and save a wallpaper. |
-| **My wallpapers** | Reuse saved pairs offline or import your own photos and videos. |
-| **Screens** | Adjust each crop, preview the folding animation and apply the wallpaper through Android. |
-| **Settings** | Tune playback speed, try parallax or use a still frame when battery saver is active. |
+Pick a scene in **Catalog** or import a photo or video in **My wallpapers**. In **Screens**, check the crop and play the animation before you apply it. On a foldable, you can split your own clip into two parts and frame each display separately.
 
-On supported foldables, the wallpaper service uses display changes and hinge events to time playback. On a single-screen phone, you can use one continuous clip. Device behavior varies by manufacturer and Android version.
+## Make it yours
 
-## Get the beta
+<p align="center">
+  <a href="docs/media/screens.webp"><img src="docs/media/screens.webp" width="49%" alt="Screens with cover and inner previews, quick effects and presets"></a>
+  <a href="docs/media/effects.webp"><img src="docs/media/effects.webp" width="49%" alt="Effects panel with touch, parallax, tilt glare, dimming and sparkles"></a>
+</p>
 
-**Android 11+ · Version 13.4 · Build 177**
+- **Motion** — Play a scene on unlock, adjust the speed from 0.5× to 2× or reverse the animation when you close your foldable.
+- **Touch and tilt** — Tap the home screen to send ripples across the picture. Tilt the phone for depth, or add sparkles to just the inner display.
+- **Daily use** — Rotate saved wallpapers on a schedule, dim them at night or switch to a still frame when battery saver is on.
 
-Download the [signed APK](https://raw.githubusercontent.com/geszxvi/foldflow-codex-updates/main/FoldFlow-2-13.4.apk) on your phone and open it with the Android package installer. The [beta manifest](https://raw.githubusercontent.com/geszxvi/foldflow-codex-updates/main/beta-app.json) lists the current version and SHA-256 checksum. The wallpaper catalog updates independently of the app.
+<details>
+<summary><strong>More screenshots</strong> · Catalog, collection and wallpaper preview</summary>
 
-## Build a debug APK
+<p align="center">
+  <a href="docs/media/catalog.webp"><img src="docs/media/catalog.webp" width="32%" alt="Catalog with new arrivals and recommendations"></a>
+  <a href="docs/media/collection.webp"><img src="docs/media/collection.webp" width="32%" alt="Full collection with color variants and saved wallpapers"></a>
+  <a href="docs/media/wallpaper.webp"><img src="docs/media/wallpaper.webp" width="32%" alt="Canyon wallpaper preview and controls for applying it"></a>
+</p>
+</details>
+
+<details>
+<summary><strong>Installation and tips</strong></summary>
+
+Download the [signed APK](https://raw.githubusercontent.com/geszxvi/foldflow-codex-updates/main/FoldFlow-2-13.4.apk) and open it with Android’s package installer. Choose a wallpaper in Fold Flow, then confirm it in Android’s wallpaper picker. Home and lock screen options vary by device.
+
+Save favorites for offline use. You can back up your wallpaper library and settings in one file. Optional AI tools let you create images, edit photos and turn a photo into a short video. These tools require a connection and have regional and usage limits.
+
+The wallpaper collection updates independently of the app. Find APKs in the [update channel](https://github.com/geszxvi/foldflow-codex-updates).
+
+</details>
+
+<details>
+<summary><strong>For developers · Build, architecture and contributions</strong></summary>
+
+### Build a debug APK
 
 Use **JDK 17**, **Gradle 8.14.3** and **Android SDK Platform 36**. Install Android SDK Build-Tools and set `ANDROID_HOME` to your SDK directory. This repository uses a system Gradle installation.
 
@@ -45,22 +69,24 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 
 The debug build uses the same package name as the beta and a different signing key. Keep your installed beta on its original device. Building the Android app requires no release signing credentials or server deployment.
 
-## How it works
+The [beta manifest](https://raw.githubusercontent.com/geszxvi/foldflow-codex-updates/main/beta-app.json) lists the current public version and SHA-256 checksum of the signed APK.
+
+### Project structure
 
 - [Android app](https://github.com/geszxvi/foldflow-codex/tree/main/app) — Java and Android Views for the interface, `WallpaperService` for the live wallpaper, Android media APIs for video and OpenGL ES for rendering.
 - [Wallpaper tools](https://github.com/geszxvi/foldflow-codex/tree/main/tools/pairs) — scripts and source files for preparing and checking paired clips.
 - [Server](https://github.com/geszxvi/foldflow-codex/tree/main/server) — Node.js backend for online features.
 
-## Contribute
+### Contribute
 
 [Report an issue](https://github.com/geszxvi/foldflow-codex/issues) with your phone model, Android version, starting display and steps to reproduce. For a folding issue, describe what happened before and after the screen switched. Remove notifications, account details and private media from any recording.
 
 Discuss proposed fixes in an issue before submitting code. Include the devices and display states you tested. Keep signing files, credentials and third-party media out of contributions.
 
-## License
+</details>
 
-The original Android code and build files listed in [License scope](LICENSING.md) are licensed under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`).
+---
 
-You may use, modify and sell the covered software. If you distribute a modified version, you must license the covered work under GPLv3. If you distribute a binary under GPLv3, you must also make its corresponding source available to recipients as described in section 6.
+[What’s new](https://github.com/geszxvi/foldflow-codex/blob/main/CHANGELOG.md) · [Report an issue](https://github.com/geszxvi/foldflow-codex/issues) · [Update channel](https://github.com/geszxvi/foldflow-codex-updates)
 
-The grant covers code and build files only. Check the [scope and exclusions](LICENSING.md) before repackaging the app. No trademark rights are granted.
+The original Android code and build files listed in [License scope](LICENSING.md) use the [GNU GPL v3 only](LICENSE). Artwork, branding, videos and server code are outside this grant.
