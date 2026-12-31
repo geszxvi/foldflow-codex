@@ -1,6 +1,8 @@
 **Fold Flow** brings live wallpapers to Android phones and foldables. Play a video as one continuous scene on a phone, or start it on the cover screen and watch it unfold across the inner display.
 
-[![Watch the Fold Flow demo — 42 seconds. Infinity on the cover and inner displays.](docs/media/watch.webp)](https://github.com/user-attachments/assets/032029bc-be54-45af-9317-92b8c9011692)
+<p align="center">
+  <a href="https://github.com/user-attachments/assets/032029bc-be54-45af-9317-92b8c9011692?play=1"><img src="docs/media/watch.webp" width="100%" alt="Watch the Fold Flow demo — 42 seconds. Infinity on the cover and inner displays."></a>
+</p>
 
 <p align="center">
   <a href="https://raw.githubusercontent.com/geszxvi/foldflow-codex-updates/main/FoldFlow-2-13.4.apk"><strong>Download APK</strong></a> · Android&nbsp;11+ · Beta&nbsp;13.4
